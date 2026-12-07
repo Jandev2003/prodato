@@ -9,7 +9,9 @@ dependencies = [
     "google-cloud-storage>=3.17.1",
     "google-genai>=3.6.1",
     "openai>=3.55.1",
+    "pillow>=13.0.0",
     "pydantic-settings>=2.16.2",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1.6",
     "uvicorn>=0.54.0",
 ]
