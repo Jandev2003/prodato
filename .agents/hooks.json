@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .agents/scripts/ruff_post_edit.py",
+            "command": "python3 ./scripts/ruff_post_edit.py",
             "timeout": 30
           }
         ]
