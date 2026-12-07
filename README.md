@@ -8,12 +8,19 @@ devuelve el nombre, la marca, el contenido, el tipo de envase y las imágenes di
 **Estado:** MVP en desarrollo. Los endpoints y el modelo de datos descritos a continuación constituyen el contrato
 propuesto.
 
+## Documentación
+
+- [Validación y normalización de códigos de barras](docs/barcode.md).
+- [Estandarización de nombres de productos](docs/product-naming.md).
+- [Arquitectura y procesamiento de imágenes](docs/product-images.md).
+- [Diagrama entidad-relación de la base de datos (Draw.io)](docs/database-erd.drawio).
+
 ## Alcance inicial
 
 - Consulta de productos por código de barras EAN/UPC.
 - Catálogo inicial enfocado en productos comercializados en Perú.
 - Información de la presentación exacta: por ejemplo, una botella de 500 ml.
-- Imágenes del producto mediante URL.
+- Imágenes del producto optimizadas en WebP (variantes `thumb` y `web` con dimensiones y bandera de transparencia).
 
 Cada presentación se registra por separado. Una botella de 500 ml y otra de 1,5 L son registros distintos.
 
@@ -23,13 +30,15 @@ propio sistema.
 ## Contrato de consulta
 
 ```http
-GET /v1/products/by-barcode/{barcode}
+GET /v1/products/by-barcode/{barcode}?country=PE
 ```
+
+El parámetro `country` (código ISO 3166-1 alpha-2) es opcional y toma `PE` por defecto para resolver la información regulatoria del país.
 
 Ejemplo de llamada local, una vez implementada la ruta:
 
 ```bash
-curl http://127.0.0.1:8000/v1/products/by-barcode/1234567890128
+curl "http://127.0.0.1:8000/v1/products/by-barcode/1234567890128?country=PE"
 ```
 
 Respuesta ilustrativa con HTTP `200 OK`:
@@ -37,38 +46,79 @@ Respuesta ilustrativa con HTTP `200 OK`:
 ```json
 {
   "id": "a317493a-7b3e-42f4-865c-c703b6b17d32",
-  "barcode": "01234567890128",
-  "name": "Inca Kola 500 ml",
+  "barcodes": [
+    "01234567890128",
+    "07750182001059"
+  ],
+  "name": "Gaseosa Inca Kola Original 500 ml",
+  "short_name": "Inca Kola Orig 500 ml",
+  "aliases": [
+    "Inca Kola 500 ml",
+    "Inca Kola Personal"
+  ],
   "brand": "Inca Kola",
+  "group": "Inca Kola Original",
   "category": "Gaseosas",
   "net_content": {
     "value": 500,
     "unit": "ml"
   },
   "packaging": "pet_bottle",
+  "regulatory": {
+    "country_code": "PE",
+    "is_applicable": true,
+    "warnings": [
+      {
+        "code": "high_sugar",
+        "category": "octagon",
+        "label_text": "ALTO EN AZÚCAR"
+      }
+    ]
+  },
   "images": [
     {
-      "url": "https://cdn.example.com/products/inca-kola-500ml.webp",
-      "alt_text": "Botella de Inca Kola de 500 ml"
+      "id": "b7c42d91-5e1a-4c38-9a22-8f61d0a4e3b1",
+      "is_primary": true,
+      "alt_text": "Botella de Inca Kola de 500 ml",
+      "has_transparency": true,
+      "variants": {
+        "thumb": {
+          "url": "https://cdn.example.com/products/a317493a-7b3e-42f4-865c-c703b6b17d32/b7c42d91-5e1a-4c38-9a22-8f61d0a4e3b1/thumb.webp",
+          "width": 400,
+          "height": 400
+        },
+        "web": {
+          "url": "https://cdn.example.com/products/a317493a-7b3e-42f4-865c-c703b6b17d32/b7c42d91-5e1a-4c38-9a22-8f61d0a4e3b1/web.webp",
+          "width": 1200,
+          "height": 1200
+        }
+      }
     }
   ],
-  "updated_at": "2026-11-02T15:00:00Z"
+  "status": "verified",
+  "updated_at": "2026-11-25T16:30:00Z"
 }
 ```
 
-El código y la imagen del ejemplo no representan una ficha real del catálogo ni vinculan ese código con Inca Kola.
+Los códigos y la imagen del ejemplo no representan una ficha real del catálogo ni vinculan esos códigos con Inca Kola.
 
 ### Reglas del contrato
 
 - Los códigos se reciben como texto, conservando los ceros iniciales.
 - Se admiten GTIN de 8, 12, 13 o 14 dígitos, con validación de longitud y dígito de control.
 - Antes de guardar o buscar, se normalizan a 14 dígitos completando con ceros a la izquierda. La respuesta devuelve esa
-  representación canónica.
-- `id` identifica el registro interno; `barcode` identifica el artículo comercial.
-- Los datos desconocidos se devuelven como `null`. Si no se conoce el contenido, `net_content` es `null`.
-- Si no hay imágenes, `images` es `[]`. La primera imagen es la principal.
+  representación canónica en `barcodes`.
+- `id` identifica el registro interno; `barcodes` devuelve todos los códigos GTIN-14 asociados a la presentación, donde el primer elemento (`barcodes[0]`) es siempre el código principal.
+- Los datos desconocidos se devuelven como `null` (por ejemplo, `short_name`, `brand`, `group`, `category`, `net_content` o `packaging`).
+- `short_name` es una versión abreviada opcional (máx. 40 caracteres) pensada para tickets térmicos y pantallas POS; si es `null`, el cliente puede usar `name`.
+- `aliases` devuelve los sinónimos de búsqueda aplicables (globales y los asociados al `country` consultado); si no hay aliases registrados, devuelve `[]`.
+- `regulatory` devuelve `null` si el producto aún no fue evaluado en el país solicitado. Si ya fue evaluado:
+  - `is_applicable: false` y `warnings: []` indican que no aplica regulación nutricional (p. ej., artículos de limpieza o aseo).
+  - `is_applicable: true` indica un alimento o bebida evaluado (`warnings: []` si está libre de sellos, o la lista de sellos activos con `code`, `category` —como `octagon`, `legend` o `traffic_light`— y `label_text`).
+- Si no hay imágenes, `images` es `[]`. Cada elemento devuelve `id`, `is_primary`, `alt_text`, `has_transparency` y las variantes públicas en WebP (`thumb` y `web`) con `url`, `width` y `height`. Cuando existe una imagen principal (`is_primary: true`), aparece en primer lugar. El archivo maestro de alta calidad se mantiene en un bucket privado de GCS (ver [arquitectura de imágenes](docs/product-images.md)).
 - `net_content.unit` utiliza valores como `ml`, `l`, `g`, `kg` o `unit`.
 - `packaging` utiliza valores como `pet_bottle`, `glass_bottle`, `can` o `bag`.
+- `status` indica el estado de verificación de la ficha (por ejemplo, `verified`).
 - Las fechas se devuelven en ISO 8601 con zona horaria UTC.
 
 ### Respuestas previstas
@@ -116,7 +166,7 @@ APP_DATABASE_URL=postgresql+asyncpg://prodato:prodato@127.0.0.1:5432/prodato_dev
 ```
 
 La aplicación carga `.env.dev` por defecto. Las variables de configuración utilizan el prefijo `APP_`.
-Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG` y `APP_ALLOWED_ORIGINS` en ese archivo según tu entorno.
+Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG`, `APP_ALLOWED_ORIGINS`, los buckets de GCS (`APP_GCS_*`) y las credenciales de OpenAI (`APP_OPENAI_*`) en ese archivo según tu entorno.
 
 ### 3. Iniciar PostgreSQL
 
