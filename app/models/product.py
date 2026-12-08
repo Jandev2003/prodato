@@ -53,18 +53,18 @@ class Product(Base):
     __table_args__ = (
         CheckConstraint(
             "barcode ~ '^[0-9]{14}$'",
-            name="ck_products_barcode_format",
+            name="barcode_format",
         ),
         CheckConstraint(
             "short_name IS NULL OR btrim(short_name) <> ''",
-            name="ck_products_short_name_not_blank",
+            name="short_name_not_blank",
         ),
         CheckConstraint(
             "(net_content_value IS NULL) = (net_content_unit IS NULL)",
-            name="ck_products_net_content_pair",
+            name="net_content_pair",
         ),
         CheckConstraint(
             "net_content_value > 0",
-            name="ck_products_net_content_positive",
+            name="net_content_positive",
         ),
     )

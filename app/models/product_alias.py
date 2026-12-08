@@ -37,11 +37,11 @@ class ProductAlias(Base):
     __table_args__ = (
         CheckConstraint(
             "btrim(alias) <> ''",
-            name="ck_product_aliases_alias_not_blank",
+            name="alias_not_blank",
         ),
         CheckConstraint(
             "country_code IS NULL OR country_code ~ '^[A-Z]{2}$'",
-            name="ck_product_aliases_country_code_format",
+            name="country_code_format",
         ),
         # Unicidad insensible a mayúsculas por producto y país (NULL cuenta como global)
         Index(
