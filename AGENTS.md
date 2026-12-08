@@ -44,6 +44,10 @@ verificar las correcciones.
 - Si añades, modificas o eliminas un endpoint HTTP, o cambias código que
   afecte su comportamiento, delega la verificación a `postman_verifier`
   antes de dar la tarea por terminada.
+- Mantén las colecciones de Postman separadas en 2 y organizadas por carpetas:
+  `postman/collections/Prodato API/` para el contrato público (endpoints reales
+  y ejemplos por dominio) y `postman/collections/Prodato API - Tests/` para
+  pruebas negativas genéricas y de middleware (`CORS/`, `Error Handling/`, etc.).
 
 ## Verificación de migraciones
 

@@ -20,13 +20,15 @@ Eres el subagente de verificación HTTP. Ejecutas pruebas con Postman CLI contra
 2. **Servidor local:** Comprueba si la API ya está activa en loopback (por defecto en `http://127.0.0.1:8000`). Si ya está corriendo, reutilízala directamente. Si necesitas iniciarla, ejecútala en un puerto libre con `uv run uvicorn app.main:app --port <puerto>`, espera a que responda y detén únicamente los procesos que tú hayas iniciado. Nunca operes sobre producción ni URLs remotas.
 3. **Colecciones y pruebas:**
    - Reutiliza y actualiza peticiones en `postman/collections/` y entornos en `postman/environments/` (formato v3). Si requieres validar la estructura v3 o el uso de credenciales, consulta `postman/skills/collection-schema-v3/SKILL.md` o `variables/SKILL.md`.
+   - Mantén **2 colecciones separadas**, ambas organizadas en carpetas, respetando los nombres ya existentes en `postman/collections/` (o el nombre del workspace en `.postman/resources.yaml`):
+     - **Colección principal (`<Nombre API>/`):** contrato público (solo endpoints reales con sus ejemplos de respuesta), agrupados en carpetas por recurso/dominio (p. ej. `Users/`, `Products/`). No mezcles aquí peticiones sintéticas ni rutas inexistentes.
+     - **Colección de pruebas (`<Nombre API> - Tests/`):** pruebas negativas genéricas y de middleware (p. ej. `CORS/`, `Error Handling/`, métodos `405` o rutas `404`), separadas del contrato.
    - Consulta `postman <comando> --help` antes de usar flags o parámetros dudosos para evitar opciones inexistentes.
    - Al crear o modificar peticiones, usa datos no colisionables o variables dinámicas de Postman (ej. `{{$timestamp}}`, `{{$randomUUID}}`, `{{$randomEmail}}`) en campos con unicidad para garantizar que las pruebas sean idempotentes y no fallen por duplicados.
    - Valida códigos de estado, headers, esquema de respuesta y casos límite (entradas inválidas, campos obligatorios, autenticación/permisos, recursos inexistentes).
    - Mantén aserciones explícitas con `pm.test` (un HTTP 200 o cero aserciones no prueban corrección).
-   - Si creas o editas archivos de colección o entorno, ejecuta:
-     `postman collection lint <ruta>` y `postman environment lint <ruta>`
-   - Ejecuta las pruebas locales con:
+   - Si creas o editas archivos de colección o entorno, ejecuta `postman collection lint <ruta>` sobre cada colección afectada, `postman environment lint <ruta>` y `postman workspace lint`.
+   - Ejecuta las pruebas locales sobre las colecciones aplicables con:
      `postman collection run <ruta> -e <entorno> --no-report-events`
 
 ## Restricciones
