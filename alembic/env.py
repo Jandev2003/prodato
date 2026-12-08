@@ -7,10 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.core.config import get_settings
-from app.core.database import connect_args
-from app.models.base import Base
-
-settings = get_settings()
+from app.models import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -34,6 +31,17 @@ target_metadata = Base.metadata
 # ... etc.
 
 
+def _resolve_database_config() -> tuple[str, dict[str, str]]:
+    """Resuelve la URL y connect_args priorizando sqlalchemy.url si fue configurada."""
+    configured_url = config.get_main_option("sqlalchemy.url")
+    if configured_url:
+        return configured_url, {}
+
+    settings = get_settings()
+    connect_args = {"ssl": "require"} if settings.ENV == "prod" else {}
+    return str(settings.DATABASE_URL), connect_args
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -46,8 +54,9 @@ def run_migrations_offline() -> None:
     script output.
 
     """
+    database_url, _ = _resolve_database_config()
     context.configure(
-        url=str(settings.DATABASE_URL),
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         compare_server_default=True,
@@ -70,8 +79,9 @@ async def run_async_migrations() -> None:
     and associate a connection with the context.
 
     """
+    database_url, connect_args = _resolve_database_config()
     connectable = create_async_engine(
-        url=str(settings.DATABASE_URL),
+        url=database_url,
         connect_args=connect_args,
         poolclass=pool.NullPool,
     )
