@@ -18,6 +18,7 @@ def run_ruff(path: Path, root: Path) -> None:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                check=False,
             )
         except OSError as error:
             sys.stderr.write(f"No se pudo ejecutar uv: {error}\n")
@@ -34,7 +35,7 @@ def main() -> None:
 
     if not event.get("error"):
         args = (event.get("toolCall") or {}).get("args") or {}
-        raw = args.get("TargetFile")
+        raw = args.get("Path") or args.get("TargetFile")
         workspaces = [Path(p).resolve() for p in event.get("workspacePaths", [])]
 
         if raw and workspaces:
