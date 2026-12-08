@@ -1,0 +1,21 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/nonexistent-{{$randomUUID}}'
+order: 2000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Ruta inexistente responde 404 Not Found', function () {
+        pm.response.to.have.status(404);
+      });
+
+      pm.test('Ruta inexistente devuelve Content-Type application/json', function () {
+        const contentType = pm.response.headers.get('Content-Type') || '';
+        pm.expect(contentType.toLowerCase()).to.include('application/json');
+      });
+
+      pm.test('Ruta inexistente devuelve detalle Not Found', function () {
+        const body = pm.response.json();
+        pm.expect(body).to.eql({ detail: 'Not Found' });
+      });

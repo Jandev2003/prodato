@@ -1,0 +1,21 @@
+$kind: http-request
+method: POST
+url: '{{base_url}}/health'
+order: 1000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('POST /health responde 405 Method Not Allowed', function () {
+        pm.response.to.have.status(405);
+      });
+
+      pm.test('POST /health devuelve cabecera Allow incluyendo GET', function () {
+        const allow = pm.response.headers.get('Allow') || '';
+        pm.expect(allow).to.include('GET');
+      });
+
+      pm.test('POST /health devuelve detalle JSON Method Not Allowed', function () {
+        const body = pm.response.json();
+        pm.expect(body).to.eql({ detail: 'Method Not Allowed' });
+      });

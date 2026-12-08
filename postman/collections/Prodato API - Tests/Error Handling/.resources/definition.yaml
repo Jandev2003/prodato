@@ -1,0 +1,4 @@
+$kind: collection
+name: Error Handling
+description: Pruebas negativas genéricas de enrutamiento y métodos HTTP no permitidos.
+order: 2000

@@ -1,0 +1,6 @@
+$kind: collection
+name: Prodato API
+description: Contrato HTTP de Prodato API (endpoints públicos y ejemplos de respuesta).
+variables:
+  - key: base_url
+    value: 'http://127.0.0.1:8000'

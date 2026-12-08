@@ -1,0 +1,8 @@
+$kind: collection
+name: Prodato API - Tests
+description: Suite de pruebas negativas y de middleware (CORS y manejo de errores HTTP).
+variables:
+  - key: base_url
+    value: 'http://127.0.0.1:8000'
+  - key: disallowed_origin
+    value: 'https://untrusted.example.com'

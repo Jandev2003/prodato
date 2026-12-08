@@ -1,0 +1,4 @@
+$kind: collection
+name: System
+description: Endpoints base y de estado del servicio (raíz y liveness).
+order: 1000

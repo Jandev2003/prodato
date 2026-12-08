@@ -1,0 +1,22 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/'
+order: 1000
+examples: './.resources/Get Root.resources/examples'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('GET / responde con estado 200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+
+      pm.test('GET / devuelve Content-Type application/json', function () {
+        const contentType = pm.response.headers.get('Content-Type') || '';
+        pm.expect(contentType.toLowerCase()).to.include('application/json');
+      });
+
+      pm.test('GET / devuelve el mensaje de bienvenida esperado', function () {
+        const body = pm.response.json();
+        pm.expect(body).to.eql({ message: 'Welcome to the API!!!' });
+      });

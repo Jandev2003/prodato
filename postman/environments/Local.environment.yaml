@@ -1,0 +1,9 @@
+name: Local
+values:
+  - key: base_url
+    value: 'http://127.0.0.1:8000'
+    description: URL base del servidor local de Prodato API
+  - key: disallowed_origin
+    value: 'https://untrusted.example.com'
+    description: Origen externo no permitido para pruebas de CORS
+

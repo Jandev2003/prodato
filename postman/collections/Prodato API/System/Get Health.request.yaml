@@ -1,0 +1,28 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/health'
+order: 2000
+examples: './.resources/Get Health.resources/examples'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('GET /health responde con estado 200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+
+      pm.test('GET /health devuelve Content-Type application/json', function () {
+        const contentType = pm.response.headers.get('Content-Type') || '';
+        pm.expect(contentType.toLowerCase()).to.include('application/json');
+      });
+
+      pm.test('GET /health devuelve exactamente {"status": "ok"}', function () {
+        const body = pm.response.json();
+        pm.expect(Object.keys(body)).to.eql(['status']);
+        pm.expect(body.status).to.eql('ok');
+      });
+
+      pm.test('GET /health incluye cabecera Vary con Origin por CORSMiddleware', function () {
+        const vary = pm.response.headers.get('Vary') || '';
+        pm.expect(vary.toLowerCase()).to.include('origin');
+      });

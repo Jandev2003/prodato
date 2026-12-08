@@ -1,0 +1,27 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/health'
+order: 1000
+headers:
+  - key: Origin
+    value: '{{disallowed_origin}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('GET /health con origen no permitido responde 200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+
+      pm.test('GET /health no expone Access-Control-Allow-Origin para origen no permitido', function () {
+        pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.be.false;
+      });
+
+      pm.test('GET /health no expone Access-Control-Allow-Credentials', function () {
+        pm.expect(pm.response.headers.has('Access-Control-Allow-Credentials')).to.be.false;
+      });
+
+      pm.test('GET /health mantiene el cuerpo {"status": "ok"}', function () {
+        const body = pm.response.json();
+        pm.expect(body).to.eql({ status: 'ok' });
+      });

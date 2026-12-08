@@ -1,0 +1,24 @@
+$kind: http-request
+method: OPTIONS
+url: '{{base_url}}/health'
+order: 2000
+headers:
+  - key: Origin
+    value: '{{disallowed_origin}}'
+  - key: Access-Control-Request-Method
+    value: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('OPTIONS /health preflight con origen no permitido responde 400 Bad Request', function () {
+        pm.response.to.have.status(400);
+      });
+
+      pm.test('OPTIONS /health preflight no incluye Access-Control-Allow-Origin', function () {
+        pm.expect(pm.response.headers.has('Access-Control-Allow-Origin')).to.be.false;
+      });
+
+      pm.test('OPTIONS /health preflight indica origen CORS no permitido', function () {
+        pm.expect(pm.response.text()).to.include('Disallowed CORS origin');
+      });

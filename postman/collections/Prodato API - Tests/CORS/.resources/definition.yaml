@@ -1,0 +1,4 @@
+$kind: collection
+name: CORS
+description: Pruebas de rechazo para orígenes no permitidos por CORSMiddleware.
+order: 1000
