@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.core.config import get_settings
+from app.core.database import build_connect_args
 from app.models import Base
 
 # this is the Alembic Config object, which provides
@@ -31,15 +32,14 @@ target_metadata = Base.metadata
 # ... etc.
 
 
-def _resolve_database_config() -> tuple[str, dict[str, str]]:
+def _resolve_database_config() -> tuple[str, dict[str, object]]:
     """Resuelve la URL y connect_args priorizando sqlalchemy.url si fue configurada."""
     configured_url = config.get_main_option("sqlalchemy.url")
     if configured_url:
         return configured_url, {}
 
     settings = get_settings()
-    connect_args = {"ssl": "require"} if settings.ENV == "prod" else {}
-    return str(settings.DATABASE_URL), connect_args
+    return str(settings.DATABASE_URL), build_connect_args(settings.ENV)
 
 
 def run_migrations_offline() -> None:
@@ -59,7 +59,6 @@ def run_migrations_offline() -> None:
         url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
-        compare_server_default=True,
         dialect_opts={"paramstyle": "named"},
     )
 
@@ -68,7 +67,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_server_default=True,
+    )
 
     with context.begin_transaction():
         context.run_migrations()
