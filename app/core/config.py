@@ -12,6 +12,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     ENV: Literal["prod", "dev", "test"] = "dev"
     DEBUG: bool = False
+    SQL_ECHO: bool = False
     DATABASE_URL: (
         PostgresDsn  # verifica que la URL sea una conexión válida para PostgreSQL
     )
@@ -28,8 +29,7 @@ class Settings(BaseSettings):
     OPENAI_IMAGE_MODEL: str = "gpt-image-1.5"
 
     model_config = SettingsConfigDict(
-        env_file=BASE_DIR
-        / f".env.{os.getenv('APP_ENV', 'dev')}",  # el último tiene prioridad
+        env_file=BASE_DIR / f".env.{os.getenv('APP_ENV', 'dev')}",
         env_file_encoding="utf-8",
         extra="ignore",
         env_prefix="APP_",  # APP_DATABASE_URL, APP_DEBUG, ...
