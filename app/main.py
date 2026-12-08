@@ -1,20 +1,15 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Literal
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 
+from app.api import api_router
 from app.core.config import Settings, get_settings
 from app.core.database import dispose_engine
 from app.core.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
-
-
-class HealthResponse(BaseModel):
-    status: Literal["ok"] = "ok"
 
 
 @asynccontextmanager
@@ -51,14 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    @application.get("/")
-    async def root() -> dict[str, str]:
-        return {"message": "Welcome to the API!!!"}
-
-    @application.get("/health", tags=["health"])
-    async def health() -> HealthResponse:
-        # Solo liveness: no consulta PostgreSQL para evitar despertar Neon (capa free).
-        return HealthResponse()
+    application.include_router(api_router)
 
     return application
 
