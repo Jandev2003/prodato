@@ -13,6 +13,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.domain.product import (
+    MAX_NAME_LENGTH,
+    MAX_PACKAGING_LENGTH,
+    MAX_SHORT_NAME_LENGTH,
+)
 from app.models.base import Base
 
 
@@ -20,9 +25,10 @@ class Product(Base):
     __tablename__ = "products"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    barcode: Mapped[str] = mapped_column(String(14), unique=True, nullable=False)
-    name: Mapped[str] = mapped_column(String, nullable=False)
-    short_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    name: Mapped[str] = mapped_column(String(MAX_NAME_LENGTH), nullable=False)
+    short_name: Mapped[str | None] = mapped_column(
+        String(MAX_SHORT_NAME_LENGTH), nullable=True
+    )
     brand_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("brands.id"), nullable=True
     )
@@ -37,7 +43,7 @@ class Product(Base):
         nullable=True,
     )
     packaging: Mapped[str | None] = mapped_column(
-        String(30),
+        String(MAX_PACKAGING_LENGTH),
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -51,10 +57,6 @@ class Product(Base):
     )
 
     __table_args__ = (
-        CheckConstraint(
-            "barcode ~ '^[0-9]{14}$'",
-            name="barcode_format",
-        ),
         CheckConstraint(
             "short_name IS NULL OR btrim(short_name) <> ''",
             name="short_name_not_blank",

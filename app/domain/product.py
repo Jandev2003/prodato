@@ -61,8 +61,26 @@ class ProductAlias:
 
 
 @dataclass
-class Product:
+class ProductBarcode:
+    """Código de barras GTIN-14 asociado a una presentación de producto."""
+
+    product_id: UUID
     barcode: Barcode
+    is_primary: bool = False
+    id: UUID = field(default_factory=uuid4)
+    created_at: datetime = field(default_factory=_now)
+
+    def mark_as_primary(self) -> None:
+        """Marca el código de barras como principal del producto."""
+        self.is_primary = True
+
+    def unmark_as_primary(self) -> None:
+        """Quita la marca de código de barras principal."""
+        self.is_primary = False
+
+
+@dataclass
+class Product:
     name: str
     id: UUID = field(default_factory=uuid4)
     short_name: str | None = None
@@ -124,7 +142,10 @@ class Product:
             return
 
         normalized_short_name = short_name.strip()
-        if not normalized_short_name or len(normalized_short_name) > MAX_SHORT_NAME_LENGTH:
+        if (
+            not normalized_short_name
+            or len(normalized_short_name) > MAX_SHORT_NAME_LENGTH
+        ):
             raise InvalidProductError(
                 f"short_name: no puede estar vacío, máx. {MAX_SHORT_NAME_LENGTH} caracteres"
             )
