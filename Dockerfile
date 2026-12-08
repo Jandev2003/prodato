@@ -11,7 +11,13 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
 
-COPY . /app
+# Crea un usuario sin privilegios ni shell interactiva para no ejecutar la app como root
+RUN useradd --system --create-home --shell /usr/sbin/nologin appuser
+
+COPY --chown=appuser:appuser . /app
+
+# Ejecuta el proceso final con el usuario sin privilegios
+USER appuser
 
 EXPOSE 8000
 
