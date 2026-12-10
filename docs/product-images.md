@@ -3,7 +3,11 @@
 Este documento define cómo **Prodato** almacena, procesa y expone las imágenes de
 los productos del catálogo usando **Google Cloud Storage (GCS)** con dos buckets
 (privado y público), procesamiento de variantes **WebP** con **Pillow**, y
-generación de fondo transparente mediante la **API de OpenAI**.
+generación de fotografías de estudio con fondo transparente mediante la **API de
+Google Gemini (`Nano Banana 3`)**.
+
+Para el detalle del pipeline de clasificación multimodal, presets de cámara y
+generación con IA, consulta [product-image-pipeline.md](product-image-pipeline.md).
 
 ---
 
@@ -59,31 +63,36 @@ flowchart LR
 
 ---
 
-## 2. Flujo de generación con OpenAI API y persistencia
+## 2. Flujo de generación con Gemini API (Nano Banana 3) y persistencia
 
-La generación del recorte con fondo transparente mediante la **API de OpenAI**
-(`images.edit` con `background="transparent"` y `output_format="png"`) se separa
-de la persistencia definitiva en el catálogo para evitar guardar resultados
-defectuosos en producción.
+La generación de la fotografía de estudio con fondo transparente mediante la
+**API de Google Gemini** (`gemini-nano-banana-3` con transparencia alfa nativa en
+`PNG` `2K`, precedido por el Clasificador multimodal definido en
+[product-image-pipeline.md](product-image-pipeline.md)) se separa de la
+persistencia definitiva en el catálogo para evitar guardar resultados defectuosos
+en producción.
 
 ```mermaid
 sequenceDiagram
     actor Editor as Operador / Panel Admin
     participant API as Prodato API (FastAPI)
-    participant OpenAI as OpenAI Images API
+    participant Gemini as Gemini API (Clasificador + Nano Banana 3)
     participant GCSPriv as GCS Bucket Privado
     participant GCSPub as GCS Bucket Público
     participant DB as PostgreSQL
 
-    Note over Editor,OpenAI: Paso 1 — Generación de recorte y vista previa
-    Editor->>API: Sube foto original del producto (multipart/form-data)
-    API->>OpenAI: images.edit(model=APP_OPENAI_IMAGE_MODEL, background="transparent", output_format="png")
-    OpenAI-->>API: PNG con fondo transparente
-    API-->>Editor: Devuelve vista previa para aprobación
+    Note over Editor,Gemini: Paso 1 — Clasificación, generación de estudio y vista previa
+    Editor->>API: Sube 1 a 4 fotos del producto (multipart/form-data)
+    API->>Gemini: Paso A: Clasificador multimodal (roles, preset cerrado, net_content y vistas recomendadas)
+    Gemini-->>API: JSON estructurado de clasificación
+    API->>Gemini: Paso B: Nano Banana 3 (front + top opcional, 2K, background="transparent", PNG)
+    Gemini-->>API: PNG RGBA con fondo transparente
+    API->>API: Limpieza de ruido alfa (alpha <= 10) en Pillow
+    API-->>Editor: Devuelve vista previa (fondo claro/oscuro) para aprobación
 
     Note over Editor,DB: Paso 2 — Procesamiento y persistencia aprobada
     Editor->>API: Confirma / sube imagen definitiva del producto
-    API->>API: Pillow en asyncio.to_thread (validación, EXIF, alfa real, trim, web.webp y thumb.webp)
+    API->>API: Pillow en asyncio.to_thread (validación, EXIF, limpieza alfa, trim, web.webp y thumb.webp)
     API->>GCSPriv: Sube original.{ext}
     API->>GCSPub: Sube web.webp y thumb.webp (Cache-Control: immutable)
     API->>DB: Transacción: actualiza is_primary previo (si aplica) e inserta product_images
@@ -96,15 +105,16 @@ sequenceDiagram
     end
 ```
 
-### 2.1 Parámetros recomendados para la API de OpenAI
+### 2.1 Parámetros recomendados para la API de Gemini (`Nano Banana 3`)
 
-- **Cliente:** `openai.AsyncOpenAI` autenticado con `APP_OPENAI_API_KEY`.
-- **Endpoint:** `client.images.edit(...)` usando `model=settings.OPENAI_IMAGE_MODEL` (por defecto `gpt-image-1.5`).
-- **Opciones clave:**
-  - `background="transparent"` para solicitar canal alfa real.
-  - `output_format="png"` para preservar calidad *lossless* y transparencia.
-  - `input_fidelity="high"` para conservar fielmente textos, marca, contenido neto y sellos regulatorios del envase original.
-  - `quality="high"` para el activo maestro que se archivará en el bucket privado.
+- **SDK y cliente:** `google-genai` (`google.genai.Client`) autenticado con `APP_GEMINI_API_KEY`.
+- **Modelos:**
+  - **Generación de estudio (Paso B):** `APP_GEMINI_IMAGE_MODEL` (por defecto `gemini-nano-banana-3`).
+  - **Clasificador previo (Paso A):** `APP_GEMINI_CLASSIFIER_MODEL` (modelo multimodal ligero tipo Flash con salida JSON estructurada; ver [product-image-pipeline.md](product-image-pipeline.md)).
+- **Opciones clave para `Nano Banana 3`:**
+  - `background="transparent"` y `output_mime_type="image/png"` para obtener `RGBA` *lossless* con canal alfa nativo.
+  - `resolution="2K"` y relación `1:1` para archivar un maestro en el bucket privado por encima de los `1200×1200 px` de `web.webp` sin reescalar.
+  - **Entradas filtradas con rol explícito:** enviar únicamente `front` (Imagen 1) y, si existe, `top` (Imagen 2) junto con el `camera_preset` cerrado (`front_subtle_elevation`, `front_minimal` o `keep_original_angle`) y las restricciones exactas de `net_content` y octógonos.
 
 ### 2.2 Procesamiento en el backend con Pillow
 
@@ -117,10 +127,10 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
    - Admitir `image/png`, `image/jpeg` y `image/webp`.
 2. **Normalización EXIF:**
    - Aplicar `ImageOps.exif_transpose(img)` antes de medir dimensiones o generar variantes para evitar fotos rotadas desde celulares.
-3. **Detección real de transparencia (`has_transparency`):**
-   - No basta comprobar `img.mode == "RGBA"`. Se debe verificar el canal alfa real (`alpha.getextrema()[0] < 255` tras convertir modos con alfa/paleta a `RGBA`).
+3. **Limpieza de ruido alfa y detección real de transparencia (`has_transparency`):**
+   - No basta comprobar `img.mode == "RGBA"`. Tras convertir modos con alfa/paleta a `RGBA`, poner en `0` los píxeles residuales casi invisibles (`alpha <= 10`, `ALPHA_NOISE_THRESHOLD = 10`) que suelen dejar los modelos generativos en las esquinas, y verificar el canal alfa real (`alpha.getextrema()[0] < 255`).
 4. **Normalización del encuadre (*trim* en imágenes transparentes):**
-   - Cuando `has_transparency = True`, recortar el exceso de margen transparente usando `alpha.getbbox()` y aplicar un padding uniforme pequeño (`2–4%`) para mantener proporciones homogéneas entre productos.
+   - Cuando `has_transparency = True`, recortar el exceso de margen transparente usando `alpha.getbbox()` sobre el canal alfa ya limpio y aplicar un padding uniforme pequeño (`2–4%`) para mantener proporciones homogéneas entre productos.
 5. **Generación de variantes WebP:**
    - `web.webp`: máximo `1200×1200 px`, `quality=82`, preservando `RGBA` si tiene transparencia.
    - `thumb.webp`: máximo `400×400 px`, `quality=80`, preservando `RGBA` si tiene transparencia.
@@ -135,19 +145,23 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
 | **Reemplazo de imagen principal (`is_primary = True`)** | Violación del índice único parcial `uq_product_images_primary_per_product`. | Dentro de la misma transacción: desmarcar la principal actual (`SET is_primary = FALSE`) antes de insertar o promover la nueva. |
 | **Eliminación de imagen o producto (`ON DELETE CASCADE`)** | PostgreSQL elimina las filas pero GCS conserva los archivos. | Recolectar primero todas las claves afectadas (`original_object_key`, `webp_object_key`, `thumb_object_key`) y borrarlas en ambos buckets tras el `commit`. |
 | **Signed URLs V4 en Cloud Run** | Las credenciales ADC del servidor de metadatos no tienen clave privada local para firmar. | Firmar con la **IAM Credentials API** (`service_account_email` + `access_token`) otorgando `roles/iam.serviceAccountTokenCreator` a la Service Account de Cloud Run sobre sí misma. |
-| **Recorte rechazado en el Paso 1 (OpenAI)** | Contaminar el catálogo o acumular archivos temporales. | El Paso 1 no escribe en `product_images` ni en los prefijos definitivos; si se apoya en almacenamiento temporal, aplicar una *GCS Lifecycle Rule* de borrado automático a 24 h. |
+| **Imagen rechazada en el Paso 1 (Nano Banana 3)** | Contaminar el catálogo o acumular archivos temporales. | El Paso 1 no escribe en `product_images` ni en los prefijos definitivos; si se apoya en almacenamiento temporal, aplicar una *GCS Lifecycle Rule* de borrado automático a 24 h. |
+| **Ruido alfa residual (`alpha` entre `1` y `10`)** | El *trim* con `alpha.getbbox()` conserva casi todo el lienzo vacío y pueden verse halos sobre fondos oscuros. | Normalizar a `0` todo píxel con `alpha <= 10` (`ALPHA_NOISE_THRESHOLD`) antes de calcular `getbbox()`. |
 
 ---
 
 ## 4. Variables de entorno y modelo
 
-- **Configuración (`app/core/config.py`):**
+- **Almacenamiento GCS (`app/core/config.py`):**
   - `APP_GCS_PUBLIC_BUCKET_NAME`
   - `APP_GCS_PRIVATE_BUCKET_NAME`
   - `APP_GCS_PUBLIC_BASE_URL`
   - `APP_GCS_SIGNED_URL_EXPIRE_SECONDS` (default: `600`)
-  - `APP_OPENAI_API_KEY`
-  - `APP_OPENAI_IMAGE_MODEL` (default: `gpt-image-1.5`)
+- **Generación con Gemini API (`Nano Banana 3` — variables objetivo del pipeline, pendientes de reemplazar `APP_OPENAI_*` en `app/core/config.py`):**
+  - `APP_GEMINI_API_KEY`
+  - `APP_GEMINI_IMAGE_MODEL` (default: `gemini-nano-banana-3`)
+  - `APP_GEMINI_CLASSIFIER_MODEL` (modelo multimodal ligero tipo Flash para el Paso A)
 - **Implementación de dominio y persistencia:**
   - Entidad de dominio y generador de claves: [`app/domain/product_image.py`](../app/domain/product_image.py)
   - Modelo ORM SQLAlchemy: [`app/models/product_image.py`](../app/models/product_image.py)
+  - Pipeline detallado de IA y presets de cámara: [`docs/product-image-pipeline.md`](product-image-pipeline.md)
