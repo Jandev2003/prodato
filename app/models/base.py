@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase
 
 # Convención explícita para que Alembic genere nombres determinísticos en
-# restricciones e índices (incluyendo claves compuestas como (group_id, brand_id)).
+# restricciones e índices (incluyendo claves compuestas).
 NAMING_CONVENTION: dict[str, str] = {
     "ix": "ix_%(column_0_label)s",
     "uq": "uq_%(table_name)s_%(column_0_N_name)s",

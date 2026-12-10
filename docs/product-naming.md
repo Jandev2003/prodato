@@ -101,8 +101,6 @@ filtros, reportes y validaciones:
 - **`aliases`:** sinónimos o nombres coloquiales almacenados en
   `product_aliases` para facilitar búsquedas por texto.
 - **`brand`:** permite filtrar o agrupar por marca sin parsear `name`.
-- **`group`:** agrupa presentaciones de una misma línea comercial (por ejemplo,
-  `Inca Kola Original` para 500 ml, 1.5 L y 3 L).
 - **`category`:** ubica el producto en la taxonomía del catálogo.
 - **`net_content`:** permite cálculos por volumen, peso o precio por unidad de
   medida.

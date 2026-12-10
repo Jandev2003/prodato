@@ -57,7 +57,6 @@ Respuesta ilustrativa con HTTP `200 OK`:
     "Inca Kola Personal"
   ],
   "brand": "Inca Kola",
-  "group": "Inca Kola Original",
   "category": "Gaseosas",
   "net_content": {
     "value": 500,
@@ -109,7 +108,7 @@ Los códigos y la imagen del ejemplo no representan una ficha real del catálogo
 - Antes de guardar o buscar, se normalizan a 14 dígitos completando con ceros a la izquierda. La respuesta devuelve esa
   representación canónica en `barcodes`.
 - `id` identifica el registro interno; `barcodes` devuelve todos los códigos GTIN-14 asociados a la presentación, donde el primer elemento (`barcodes[0]`) es siempre el código principal.
-- Los datos desconocidos se devuelven como `null` (por ejemplo, `short_name`, `brand`, `group`, `category`, `net_content` o `packaging`).
+- Los datos desconocidos se devuelven como `null` (por ejemplo, `short_name`, `brand`, `category`, `net_content` o `packaging`).
 - `short_name` es una versión abreviada opcional (máx. 40 caracteres) pensada para tickets térmicos y pantallas POS; si es `null`, el cliente puede usar `name`.
 - `aliases` devuelve los sinónimos de búsqueda aplicables (globales y los asociados al `country` consultado); si no hay aliases registrados, devuelve `[]`.
 - `regulatory` devuelve `null` si el producto aún no fue evaluado en el país solicitado. Si ya fue evaluado:
