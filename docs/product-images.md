@@ -6,8 +6,9 @@ los productos del catálogo usando **Google Cloud Storage (GCS)** con dos bucket
 generación de fotografías de estudio con fondo transparente mediante la **API de
 Google Gemini (`Nano Banana 3`)**.
 
-Para el detalle del pipeline de clasificación multimodal, presets de cámara y
-generación con IA, consulta [product-image-pipeline.md](product-image-pipeline.md).
+Para el detalle del pipeline de clasificación multimodal, extracción de etiqueta
+(`nutrition_table` e `ingredients`), presets de cámara y generación con IA, consulta
+[product-image-pipeline.md](product-image-pipeline.md).
 
 ---
 
@@ -67,35 +68,41 @@ flowchart LR
 
 La generación de la fotografía de estudio con fondo transparente mediante la
 **API de Google Gemini** (`gemini-nano-banana-3` con transparencia alfa nativa en
-`PNG` `2K`, precedido por el Clasificador multimodal definido en
-[product-image-pipeline.md](product-image-pipeline.md)) se separa de la
-persistencia definitiva en el catálogo para evitar guardar resultados defectuosos
-en producción.
+`PNG` `2K`, precedido por el selector multimodal con **Google Decisions API**
+`gemini-decision-1` y acompañado por la extracción de `nutrition_table` e `ingredients`
+con **Gemini Flash** definidos en [product-image-pipeline.md](product-image-pipeline.md))
+se separa de la persistencia definitiva en el catálogo para evitar guardar resultados
+defectuosos en producción.
 
 ```mermaid
 sequenceDiagram
     actor Editor as Operador / Panel Admin
     participant API as Prodato API (FastAPI)
-    participant Gemini as Gemini API (Clasificador + Nano Banana 3)
+    participant Gemini as Gemini API (Decisions + Nano Banana 3 + Flash)
     participant GCSPriv as GCS Bucket Privado
     participant GCSPub as GCS Bucket Público
     participant DB as PostgreSQL
 
-    Note over Editor,Gemini: Paso 1 — Clasificación, generación de estudio y vista previa
+    Note over Editor,Gemini: Paso 1 — Selección, generación de estudio, extracción de etiqueta y vista previa
     Editor->>API: Sube 1 a 4 fotos del producto (multipart/form-data)
-    API->>Gemini: Paso A: Clasificador multimodal (roles, preset cerrado, net_content y vistas recomendadas)
-    Gemini-->>API: JSON estructurado de clasificación
-    API->>Gemini: Paso B: Nano Banana 3 (front + top opcional, 2K, background="transparent", PNG)
-    Gemini-->>API: PNG RGBA con fondo transparente
-    API->>API: Limpieza de ruido alfa (alpha <= 10) en Pillow
-    API-->>Editor: Devuelve vista previa (fondo claro/oscuro) para aprobación
+    API->>Gemini: Paso A: Decisions API (gemini-decision-1: roles, calidad, presets, has_nutrition_table, has_ingredients)
+    Gemini-->>API: Probabilidades calibradas (0 tokens de salida)
+    par Rama visual (Paso B + Paso C)
+        API->>Gemini: Paso B: Nano Banana 3 (front + top opcional, 2K, background="transparent", PNG)
+        Gemini-->>API: PNG RGBA con fondo transparente
+        API->>API: Paso C: Limpieza de ruido alfa (alpha <= 10) en Pillow
+    and Rama de etiqueta (Paso D, solo si extraction_indices no está vacío)
+        API->>Gemini: Paso D: Gemini Flash (fotos deduplicadas, JSON estructurado: nutrition_table e ingredients)
+        Gemini-->>API: JSON estructurado de tabla nutricional e ingredientes
+    end
+    API-->>Editor: Devuelve vista previa (fondo claro/oscuro) + borrador de etiqueta para aprobación
 
     Note over Editor,DB: Paso 2 — Procesamiento y persistencia aprobada
-    Editor->>API: Confirma / sube imagen definitiva del producto
+    Editor->>API: Confirma imagen definitiva y datos de etiqueta aprobados
     API->>API: Pillow en asyncio.to_thread (validación, EXIF, limpieza alfa, trim, web.webp y thumb.webp)
-    API->>GCSPriv: Sube original.{ext}
+    API->>GCSPriv: Sube original.{ext} (maestro + fotos fuente de etiqueta si aplica)
     API->>GCSPub: Sube web.webp y thumb.webp (Cache-Control: immutable)
-    API->>DB: Transacción: actualiza is_primary previo (si aplica) e inserta product_images
+    API->>DB: Transacción: actualiza is_primary previo, inserta product_images y guarda nutrition_table/ingredients
     alt Falla el commit en PostgreSQL
         API->>GCSPriv: Limpieza best-effort de original.{ext}
         API->>GCSPub: Limpieza best-effort de web.webp y thumb.webp
@@ -105,16 +112,17 @@ sequenceDiagram
     end
 ```
 
-### 2.1 Parámetros recomendados para la API de Gemini (`Nano Banana 3`)
+### 2.1 Parámetros recomendados para la API de Gemini (`Decisions API`, `Nano Banana 3` y `Flash`)
 
-- **SDK y cliente:** `google-genai` (`google.genai.Client`) autenticado con `APP_GEMINI_API_KEY`.
+- **SDK y cliente:** `google-genai` (`google.genai.Client`) autenticado con `APP_GEMINI_API_KEY` (`api_version="v1beta"` para la Decisions API).
 - **Modelos:**
+  - **Selector multimodal (Paso A):** `APP_GEMINI_CLASSIFIER_MODEL` (por defecto `gemini-decision-1` vía Google Decisions API; evalúa roles, calidad, presets y banderas `has_nutrition_table` / `has_ingredients` con `resolution="medium"` y 0 tokens de salida).
   - **Generación de estudio (Paso B):** `APP_GEMINI_IMAGE_MODEL` (por defecto `gemini-nano-banana-3`).
-  - **Clasificador previo (Paso A):** `APP_GEMINI_CLASSIFIER_MODEL` (modelo multimodal ligero tipo Flash con salida JSON estructurada; ver [product-image-pipeline.md](product-image-pipeline.md)).
+  - **Extracción de etiqueta (Paso D):** `APP_GEMINI_EXTRACTOR_MODEL` (modelo multimodal tipo Gemini Flash con salida JSON estructurada para `nutrition_table` e `ingredients`; solo se invoca cuando el Paso A devuelve `extraction_indices` no vacío; ver [product-image-pipeline.md](product-image-pipeline.md)).
 - **Opciones clave para `Nano Banana 3`:**
   - `background="transparent"` y `output_mime_type="image/png"` para obtener `RGBA` *lossless* con canal alfa nativo.
   - `resolution="2K"` y relación `1:1` para archivar un maestro en el bucket privado por encima de los `1200×1200 px` de `web.webp` sin reescalar.
-  - **Entradas filtradas con rol explícito:** enviar únicamente `front` (Imagen 1) y, si existe, `top` (Imagen 2) junto con el `camera_preset` cerrado (`front_subtle_elevation`, `front_minimal` o `keep_original_angle`) y las restricciones exactas de `net_content` y octógonos.
+  - **Entradas filtradas con rol explícito:** enviar únicamente `front` (Imagen 1) y, si existe, `top` (Imagen 2) junto con el `camera_preset` cerrado (`front_subtle_elevation`, `front_minimal` o `keep_original_angle`) y las restricciones exactas de `net_content` y octógonos desde la ficha del SKU.
 
 ### 2.2 Procesamiento en el backend con Pillow
 
@@ -157,10 +165,11 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
   - `APP_GCS_PRIVATE_BUCKET_NAME`
   - `APP_GCS_PUBLIC_BASE_URL`
   - `APP_GCS_SIGNED_URL_EXPIRE_SECONDS` (default: `600`)
-- **Generación con Gemini API (`Nano Banana 3` — variables objetivo del pipeline, pendientes de reemplazar `APP_OPENAI_*` en `app/core/config.py`):**
+- **Pipeline con Gemini API (variables objetivo del pipeline, pendientes de reemplazar `APP_OPENAI_*` en `app/core/config.py`):**
   - `APP_GEMINI_API_KEY`
-  - `APP_GEMINI_IMAGE_MODEL` (default: `gemini-nano-banana-3`)
-  - `APP_GEMINI_CLASSIFIER_MODEL` (modelo multimodal ligero tipo Flash para el Paso A)
+  - `APP_GEMINI_CLASSIFIER_MODEL` (default: `gemini-decision-1` vía Google Decisions API para el Paso A)
+  - `APP_GEMINI_IMAGE_MODEL` (default: `gemini-nano-banana-3` para el Paso B)
+  - `APP_GEMINI_EXTRACTOR_MODEL` (modelo multimodal tipo Gemini Flash con salida JSON estructurada para el Paso D: `nutrition_table` e `ingredients`)
 - **Implementación de dominio y persistencia:**
   - Entidad de dominio y generador de claves: [`app/domain/product_image.py`](../app/domain/product_image.py)
   - Modelo ORM SQLAlchemy: [`app/models/product_image.py`](../app/models/product_image.py)

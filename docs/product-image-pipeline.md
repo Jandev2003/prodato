@@ -1,9 +1,10 @@
-# Pipeline de generación de imágenes de productos con IA
+# Pipeline de generación de imágenes y captura de etiqueta con IA
 
-Este documento define el flujo de **clasificación, generación y validación** de imágenes
-de productos en **Prodato** para transformar fotos planas de internet o capturas con
-celular en fotografías consistentes de estudio con **fondo transparente**, listas para
-**POS, inventarios y tiendas virtuales**.
+Este documento define el flujo de **clasificación, generación de imagen de estudio,
+extracción estructurada de etiqueta (`nutrition_table` e `ingredients`) y validación
+humana** en **Prodato** para transformar fotos planas de internet o capturas con
+celular en fotografías consistentes con **fondo transparente** y datos nutricionales
+verificados, listos para **POS, inventarios y tiendas virtuales**.
 
 Para el almacenamiento en dos buckets de Google Cloud Storage (GCS), las variantes
 públicas en WebP (`web.webp` y `thumb.webp`) y la persistencia en PostgreSQL, consulta
@@ -13,19 +14,30 @@ públicas en WebP (`web.webp` y `thumb.webp`) y la persistencia en PostgreSQL, c
 
 ## 1. Visión general del pipeline
 
-El pipeline separa explícitamente la **decisión** (Paso A) de la **generación de imagen**
-(Paso B). Nunca se deja que el modelo generador improvise el ángulo libremente ni se le
+El pipeline separa explícitamente la **decisión y ruteo** (Paso A, con la Decisions API)
+de las dos tareas generativas que dependen de ella dentro de la **Fase 1**:
+
+- **Rama visual (Paso B + Paso C):** generación de fotografía de estudio con
+  **Nano Banana 3** usando únicamente las fotos seleccionadas (`front` y `top` opcional),
+  seguida de limpieza de canal alfa con Pillow.
+- **Rama de extracción de etiqueta (Paso D):** captura estructurada de `nutrition_table`
+  e `ingredients` con **Gemini Flash** únicamente sobre las fotos donde el Paso A detectó
+  esos datos de forma legible.
+
+Nunca se deja que el modelo generador de imágenes improvise el ángulo libremente ni se le
 envían todas las fotos crudas sin filtrar.
 
 ```mermaid
 flowchart LR
-    In["Entrada flexible (1 a 4 fotos):<br/>internet, celular o híbrido"]
-    StepA["Paso A: Clasificador multimodal<br/>(JSON estructurado)"]
-    ReviewA{"¿Falta vista crítica<br/>o override manual?"}
-    StepB["Paso B: Generador de estudio<br/>Nano Banana 3 (2K RGBA)"]
-    StepC["Paso C: Limpieza alfa + Pillow<br/>y vista previa"]
-    Approve{"Aprobación<br/>humana"}
-    Persist["Persistencia definitiva<br/>GCS + PostgreSQL"]
+    In["Entrada flexible (1 a 4 fotos): internet, celular o híbrido"]
+    StepA["Paso A: Selector multimodal - Decisions API (gemini-decision-1)"]
+    ReviewA{"¿Falta vista crítica o override manual?"}
+    StepB["Paso B: Generador de estudio - Nano Banana 3 (2K RGBA)"]
+    StepC["Paso C: Limpieza alfa + Pillow y vista previa"]
+    HasLabel{"¿Hay fotos con nutrition_table o ingredients?"}
+    StepD["Paso D: Extracción de etiqueta - Gemini Flash (JSON estructurado)"]
+    Approve{"Aprobación humana (imagen + datos)"}
+    Persist["Persistencia definitiva (GCS + PostgreSQL)"]
 
     In --> StepA
     StepA --> ReviewA
@@ -33,6 +45,12 @@ flowchart LR
     ReviewA -->|"Operador agrega foto faltante"| StepA
     StepB --> StepC
     StepC --> Approve
+
+    StepA --> HasLabel
+    HasLabel -->|"Sí (fotos deduplicadas)"| StepD
+    HasLabel -->|"No (ej. solo 1 foto frontal)"| Approve
+    StepD --> Approve
+
     Approve -->|"Rechazada (ajuste/reintento)"| StepB
     Approve -->|"Aprobada"| Persist
 ```
@@ -42,11 +60,12 @@ flowchart LR
 1. **Uniformidad de catálogo antes que creatividad individual:** todos los productos de
    una misma familia de envase comparten ángulo, luz y encuadre para verse ordenados en
    grillas de e-commerce y pantallas POS.
-2. **Cero fricción operativa:** funciona con **1 sola foto de internet** (escalado rápido)
-   y aprovecha **2 a 4 fotos** cuando el producto está disponible físicamente.
+2. **Cero fricción operativa:** funciona con **1 sola foto de internet** (escalado rápido
+   sin activar el Paso D) y aprovecha **2 a 4 fotos** en captura física para generar la
+   imagen principal y extraer `nutrition_table` e `ingredients` en un mismo flujo.
 3. **Fidelidad estricta de datos:** marca, ilustraciones, contenido neto (`net_content`),
-   sellos octogonales y texto pequeño en español se protegen inyectando restricciones
-   explícitas y pasando por aprobación humana antes de persistir.
+   sellos octogonales, ingredientes y valores nutricionales se protegen mediante
+   restricciones explícitas y aprobación humana antes de persistir.
 
 ---
 
@@ -71,88 +90,151 @@ cerrados**:
 
 ---
 
-## 3. Entrada flexible (1 a 4 fotos) y gestión de roles
+## 3. Entrada flexible (1 a 4 fotos), roles visuales y señales de etiqueta
 
 El pipeline soporta tres modos de ingesta sin cambiar su arquitectura:
 
-- **Captura física (fase inicial):** 2 a 3 fotos con celular (`front` + `top` + `back`
-  opcional).
+- **Captura física (fase inicial):** 2 a 4 fotos con celular (ej. `front` + `top` +
+  `back` y/o `side` cuando los datos nutricionales están en un costado).
 - **Modo híbrido (recomendado cuando existe packshot plano en internet):** `front` limpia
-  de internet (sin reflejos ni distorsión de lente) + `top` tomada con celular para mostrar
-  la tapa real.
-- **Escalado con internet:** 1 sola foto disponible; el clasificador aplica el preset
-  seguro correspondiente.
+  de internet (sin reflejos ni distorsión de lente) + `top` y/o foto de etiqueta tomadas
+  con celular.
+- **Escalado con internet:** 1 sola foto disponible; el selector aplica el preset seguro
+  correspondiente y omite la extracción de etiqueta si no hay tabla nutricional ni
+  ingredientes visibles.
 
-### Uso de cada rol de imagen
+### Uso de cada rol visual (`role`)
 
-| Rol (`role`) | ¿Entra al generador de imagen principal? | Propósito dentro del pipeline |
+El rol (`role`) determina **únicamente** qué ángulo entra al generador de imagen principal:
+
+| Rol (`role`) | ¿Entra a Nano Banana 3? | Propósito dentro del pipeline |
 | :--- | :--- | :--- |
 | **`front`** | **Sí (obligatoria, Imagen 1)** | Define marca, colores, ilustración, textos y proporciones del producto. |
 | **`top`** | **Sí (opcional, Imagen 2)** | Referencia estricta de la tapa/cierre real para renderizar elevaciones (`6°–10°` o potes) sin inventar geometría. |
-| **`side`** | **Solo casos puntuales** | Útil únicamente en multipacks o envases con forma especial; por defecto se excluye para evitar giros `3/4` no deseados. |
-| **`back`** | **Nunca en la imagen principal** | Evita que textos nutricionales o ingredientes contaminen el frente. Se aprovecha para extraer/validar metadatos (`barcodes`, `net_content`, `warnings`) o guardarse como imagen secundaria (`is_primary = false`). |
+| **`side`** | **Solo casos puntuales** | Útil únicamente en multipacks o envases con forma especial; por defecto se excluye de Nano Banana 3 para evitar giros `3/4` no deseados. |
+| **`back`** | **Nunca en la imagen principal** | Evita que textos nutricionales o ingredientes contaminen el frente. Puede conservarse como imagen fuente/secundaria (`is_primary = false`). |
+
+### Señales independientes de contenido de etiqueta
+
+La selección de fotos para el **Paso D (extracción de etiqueta)** **no** depende de que
+el rol sea `back`, ya que en cajas, Tetra Pak, latas y botellas la tabla nutricional y los
+ingredientes pueden venir juntos en una misma cara o separados entre `back` y `side`.
+
+Cada foto recibe dos banderas booleanas **independientes** (no excluyentes):
+
+| Bandera | Significado | Comportamiento |
+| :--- | :--- | :--- |
+| **`has_nutrition_table`** | La foto muestra una tabla nutricional legible. | Puede ser `true` junto con `has_ingredients` en la misma foto o en una foto distinta. |
+| **`has_ingredients`** | La foto muestra la lista de ingredientes legible. | Puede ser `true` junto con `has_nutrition_table` en la misma foto o en una foto distinta. |
 
 ---
 
-## 4. Paso A — Clasificador multimodal
+## 4. Paso A — Selector multimodal con Google Decisions API (`gemini-decision-1`)
 
-Antes de invocar el generador de imágenes, un modelo multimodal ligero (ej. Gemini Flash
-con salida JSON estructurada) analiza las imágenes cargadas junto con los metadatos
-disponibles del producto (`packaging`, `net_content`, `warnings`).
+Antes de invocar modelos generativos, el backend envía todas las fotos cargadas (1 a 4) en
+**una sola llamada** a la **Decisions API de Google (`gemini-decision-1`)** vía
+`google-genai` (`api_version="v1beta"`).
 
-### Responsabilidades del clasificador
+### Por qué `gemini-decision-1` en el Paso A
 
-1. **Clasificar roles de las fotos** (`front`, `top`, `side`, `back`) y marcar cuáles
-   entran al generador (`use_for_generation: true`).
-2. **Seleccionar `camera_preset` y `fallback_preset`** dentro de los 3 presets cerrados.
-3. **Extraer restricciones críticas (`extracted_constraints`)** visibles en el envase
-   (gramaje exacto, octógonos, tipo de envase) para inyectarlas en el Paso B y evitar
-   alucinaciones silenciosas de texto (por ejemplo, cambiar `390 g` por `350 g`).
-4. **Evaluar suficiencia de entrada y recomendar vistas adicionales** si realmente hace
-   falta mejorar el resultado antes de gastar créditos de generación.
+- **Cero tokens de salida y baja latencia (~150–250 ms):** evalúa preguntas cerradas en un
+  solo *prefill pass* sobre las imágenes compartidas (cobrando los tokens de entrada una
+  sola vez sin importar cuántas preguntas se hagan).
+- **Probabilidades calibradas + `confidence`:** permite aplicar umbrales estrictos en
+  código para mantener **silencio por defecto** en recomendaciones sin falsos positivos.
+- **Visión nativa con control de costo:** acepta múltiples imágenes con parámetro
+  `resolution` (`medium` es suficiente para distinguir ángulos, tapa visible, reflejos y
+  legibilidad general) y cuesta USD 0.10 / 1M tokens de entrada (USD 0 salida).
+- **Stack unificado:** usa el mismo SDK (`google-genai`), credenciales y facturación que
+  Nano Banana 3, Gemini Flash y GCS. Al estar la Decisions API en `v1beta`, conviene
+  encapsular la llamada detrás de una interfaz pequeña de servicio en el backend.
 
-### Reglas para las recomendaciones de vistas faltantes
+### Preguntas evaluadas en paralelo (1 sola petición)
 
-Para evitar fatiga de alertas y no frenar la carga masiva con fotos de internet:
+Las fotos se envían en `input` precedidas por etiquetas de texto explícitas (`"Foto 0"`,
+`"Foto 1"`, …) junto con las siguientes preguntas tipadas:
 
-- **Silencio por defecto:** devolver `recommended_additional_views: []` en la mayoría de
-  casos (botellas, bolsas, fotos 3D válidas o cargas con `front` + `top`).
-- **Nunca bloqueante:** toda recomendación de prioridad `optional` incluye un
-  `fallback_preset` automático para generar con un clic si no hay otra foto disponible.
-- **Tres niveles de `generation_readiness`:**
-  - `ready`: entrada suficiente para generar con alta confianza.
-  - `ready_with_fallback`: falta una vista útil (ej. `top` en una lata plana), pero se
-    puede generar de forma segura con `fallback_preset`.
-  - `needs_better_input`: la foto frontal está borrosa, cortada, tapada o corresponde a la
-    cara equivocada (ej. costado de un pote cuya marca está en la tapa); conviene corregir
-    antes de generar.
+1. **Por cada foto `i` (`0..N-1`):**
+   - `photo_i_role` (`choice`): `front`, `top`, `side`, `back`, `other`.
+   - `photo_i_quality` (`score`, escala lineal 0–2): `0` inutilizable (borrosa, cortada o
+     con reflejo severo), `1` aceptable, `2` nítida y bien encuadrada.
+   - `photo_i_has_nutrition_table` (`noul`): *"¿Esta foto muestra la tabla nutricional de
+     forma suficientemente legible para leer sus valores?"*
+   - `photo_i_has_ingredients` (`noul`): *"¿Esta foto muestra la lista de ingredientes de
+     forma suficientemente legible para leer su texto?"*
+2. **A nivel del lote completo:**
+   - `best_front` (`choice`: `photo_0`..`photo_N-1`, `none`): elige la mejor foto frontal
+     cuando el operador subió más de una.
+   - `best_top` (`choice`: `photo_0`..`photo_N-1`, `none`): identifica si alguna foto
+     sirve como Imagen 2 (`top`) para Nano Banana 3.
+   - `top_visible_in_front` (`noul`): verifica si la tapa/cierre ya se aprecia en la
+     frontal elegida.
+   - `brand_on_top` (`noul`): detecta envases bajos cuya marca principal está en la tapa.
+   - `packaging_guess` (`choice`): `can`, `pet_bottle`, `glass_bottle`, `bag`, `box`,
+     `carton`, `jar`, `cup`.
 
-### Contrato JSON esperado del Paso A
+### Lógica determinista en el backend y reglas de recomendación
+
+Como `gemini-decision-1` devuelve probabilidades calibradas y no redacta texto libre, el
+backend aplica reglas deterministas sobre esas respuestas:
+
+- **Umbrales configurables:** convierte `has_nutrition_table` y `has_ingredients` a
+  booleanos con un umbral configurable (ej. `>= 0.65`) y conserva las probabilidades
+  crudas para auditoría y calibración.
+- **Selección para Paso D (`extraction_indices`):** calcula la unión deduplicada de
+  índices con `has_nutrition_table == true` o `has_ingredients == true` y calidad
+  suficiente (`quality_score >= 1.0`). Si una sola foto contiene ambos datos, aparece una
+  sola vez; si están en caras distintas, se envían juntas al Paso D.
+- **Presets y `recommended_additional_views`:** selecciona `camera_preset`,
+  `fallback_preset` y redacta `reason` desde plantillas fijas del backend manteniendo:
+  - **Silencio por defecto:** devolver `recommended_additional_views: []` en la mayoría de
+    casos (botellas, bolsas, fotos 3D válidas o cargas con `front` + `top`).
+  - **Nunca bloqueante:** toda recomendación de prioridad `optional` incluye un
+    `fallback_preset` automático para generar con un clic si no hay otra foto disponible.
+  - **Tres niveles de `generation_readiness`:**
+    - `ready`: entrada suficiente para generar con alta confianza.
+    - `ready_with_fallback`: falta una vista útil (ej. `top` en una lata plana), pero se
+      puede generar de forma segura con `fallback_preset`.
+    - `needs_better_input`: la foto frontal está borrosa, cortada, tapada o corresponde a
+      la cara equivocada (ej. costado de un pote cuya marca está en la tapa); conviene
+      corregir antes de generar.
+
+### Contrato JSON normalizado del backend (salida del Paso A)
 
 ```json
 {
-  "generation_readiness": "ready_with_fallback",
+  "generation_readiness": "ready",
   "camera_preset": "front_subtle_elevation",
   "fallback_preset": "front_minimal",
-  "image_roles": [
+  "packaging_guess": "can",
+  "image_analysis": [
     {
       "index": 0,
       "role": "front",
-      "use_for_generation": true
-    }
-  ],
-  "recommended_additional_views": [
+      "quality_score": 1.92,
+      "use_for_generation": true,
+      "has_nutrition_table": false,
+      "has_ingredients": false
+    },
     {
-      "view": "top",
-      "priority": "optional",
-      "reason": "La tapa superior no es visible en la foto frontal; subir una foto superior evita inventar el tipo de cierre al aplicar elevación de 8°."
+      "index": 1,
+      "role": "top",
+      "quality_score": 1.85,
+      "use_for_generation": true,
+      "has_nutrition_table": false,
+      "has_ingredients": false
+    },
+    {
+      "index": 2,
+      "role": "back",
+      "quality_score": 1.78,
+      "use_for_generation": false,
+      "has_nutrition_table": true,
+      "has_ingredients": true
     }
   ],
-  "extracted_constraints": {
-    "net_content": "390 g",
-    "warnings": [],
-    "packaging_guess": "can"
-  }
+  "extraction_indices": [2],
+  "recommended_additional_views": []
 }
 ```
 
@@ -197,14 +279,42 @@ El backend ensambla el prompt de forma determinista con 5 bloques:
 3. **Pista de materialidad según `packaging`:** textura real de hojalata, PET, vidrio,
    bolsa laminada, cartón o plástico translúcido.
 4. **Restricciones estrictas de fidelidad:** preservar 100 % literal el logo, ilustración,
-   colores, ortografía en español (tildes y puntuación) y los valores verificados en
-   `extracted_constraints` / BD (ej. `net_content: "390 g"` y lista de `warnings`).
+   colores, ortografía en español (tildes y puntuación) y los valores registrados en la
+   ficha del SKU en PostgreSQL (ej. `net_content: "390 g"` y lista de `warnings`).
 5. **Regla de aislamiento transparente:** centrar únicamente el producto sobre fondo
    100 % transparente, sin halos, sin reflejo de superficie y sin sombra proyectada.
 
 ---
 
-## 6. Paso C — Post-procesamiento con Pillow y aprobación humana
+## 6. Paso D — Extracción de `nutrition_table` e `ingredients` (Gemini Flash)
+
+Esta rama forma parte de la **Fase 1** y puede ejecutarse **en paralelo** con el Paso B
+para no añadir latencia al operador.
+
+### Cuándo se ejecuta
+
+- **Solo si `extraction_indices` no está vacío:** si el operador subió únicamente 1 foto
+  frontal de internet sin datos nutricionales, el Paso D se omite por completo (costo
+  USD 0).
+- **Entrada deduplicada en una sola llamada:** se envían todas las fotos de
+  `extraction_indices` juntas (1 imagen si ambos datos están en la misma foto, o 2+ si
+  tabla nutricional e ingredientes están repartidos entre `back` y `side`) a **Gemini
+  Flash** vía `google-genai` con salida JSON estructurada (`response_schema`).
+
+### Datos extraídos
+
+- **`nutrition_table`:** tamaño de porción, porciones por envase y filas normalizadas de
+  nutrientes con sus unidades y valores (por porción, por 100 g/ml y `%VD` cuando existan
+  en el envase).
+- **`ingredients`:** lista literal de ingredientes en español (conservando tildes y
+  porcentajes declarados) y declaración de alérgenos / trazas (`contiene`, `puede
+  contener`).
+- **Trazabilidad:** las fotos fuente de etiqueta se archivan en el bucket privado de GCS
+  para auditoría y re-extracción futura si cambia el esquema de nutrientes.
+
+---
+
+## 7. Paso C — Post-procesamiento con Pillow y aprobación humana
 
 Además del procesamiento definido en [product-images.md](product-images.md) (validación de
 bytes, `ImageOps.exif_transpose`, `web.webp` y `thumb.webp`), el trabajo con modelos de
@@ -227,7 +337,8 @@ Orden recomendado en `asyncio.to_thread(...)`:
 4. Calcular `alpha.getbbox()` sobre el canal limpio y aplicar un padding uniforme pequeño
    (`2–4%`) para mantener proporciones homogéneas entre productos.
 5. Devolver vista previa al operador (idealmente previsualizable sobre fondo claro y
-   oscuro).
+   oscuro) junto con el borrador editable de `nutrition_table` e `ingredients` si el
+   Paso D se ejecutó.
 
 ### Checklist mínimo de aprobación humana
 
@@ -236,23 +347,27 @@ Antes de confirmar el paso a GCS y PostgreSQL:
 - Los textos pequeños en español y los octógonos regulatorios son legibles y correctos.
 - La tapa/cierre es fiel al envase real (sin elementos inventados).
 - Los bordes del recorte se ven limpios sobre fondo blanco y sobre fondo oscuro.
+- Cuando se ejecutó el Paso D, los valores de `nutrition_table` y la lista de
+  `ingredients` coinciden con las fotos originales de etiqueta.
 
 ---
 
-## 7. Casos borde y operación
+## 8. Casos borde y operación
 
 | Escenario | Riesgo | Estrategia del pipeline |
 | :--- | :--- | :--- |
-| **Foto plana de internet sin tapa visible** | Inventar un *abre-fácil* o color de tapa incorrecto en `8°`. | El Paso A devuelve `ready_with_fallback` con recomendación `optional` de `top` y aplica `front_minimal` (`0°–3°`) si el operador no sube foto adicional. |
-| **Pote bajo con marca en la tapa subido solo de costado** | Generar una imagen irreconocible en POS. | El Paso A devuelve `needs_better_input` recomendando foto superior/picada (`30°–45°`) antes de invocar Nano Banana 3. |
-| **Captura con celular mal iluminada o con reflejos** | Etiqueta con brillos que ocultan texto pequeño. | Si es ilegible, el Paso A marca `needs_better_input`; si es legible, el Paso B normaliza luz de estudio y elimina el fondo. |
-| **Operador sube 4 fotos desordenadas incluyendo el reverso** | Contaminar el frente con la tabla nutricional o forzar un giro `3/4`. | El Paso A identifica roles, envía solo `front` (+ `top`) al Paso B y deriva `back` a extracción de datos o imagen secundaria. |
-| **Alucinación puntual en gramaje u octógonos** | Publicar un SKU con peso incorrecto (ej. `350 g` vs. `390 g`). | Inyección explícita de `net_content` y `warnings` desde el Paso A/BD + revisión humana obligatoria antes de persistir. |
+| **Foto plana de internet sin tapa visible** | Inventar un *abre-fácil* o color de tapa incorrecto en `8°`. | El Paso A devuelve `ready_with_fallback` con recomendación `optional` de `top`, aplica `front_minimal` (`0°–3°`) si no se sube otra foto y omite el Paso D. |
+| **Pote bajo con marca en la tapa subido solo de costado** | Generar una imagen irreconocible en POS. | El Paso A detecta `brand_on_top` + ausencia de vista superior y devuelve `needs_better_input` antes de invocar Nano Banana 3. |
+| **Captura con celular mal iluminada o con reflejos** | Etiqueta con brillos que ocultan texto pequeño. | Si `quality_score` en la frontal es bajo, el Paso A marca `needs_better_input`; si es legible, el Paso B normaliza luz de estudio y elimina el fondo. |
+| **Operador sube 4 fotos desordenadas con 2 frontales y etiqueta trasera** | Enviar el reverso al generador o duplicar frente. | El Paso A elige `best_front` (+ `best_top` si aplica) para el Paso B y deriva solo las fotos con `has_nutrition_table` o `has_ingredients` al Paso D. |
+| **Tabla nutricional e ingredientes en una misma foto vs. caras distintas (`back` y `side`)** | Perder uno de los dos datos o hacer llamadas duplicadas. | Ambas banderas (`has_nutrition_table`, `has_ingredients`) son `noul` independientes por foto; el backend deduplica `extraction_indices` y las envía juntas en una sola llamada a Gemini Flash. |
+| **Foto de etiqueta trasera/lateral borrosa o con brillo** | Extraer valores nutricionales erróneos o gastar tokens en vano. | Baja probabilidad en `has_nutrition_table`/`has_ingredients` o `quality_score < 1.0` excluye la foto del Paso D y permite notificar al operador si desea retomar la foto. |
+| **Alucinación puntual en gramaje u octógonos** | Publicar un SKU con peso incorrecto (ej. `350 g` vs. `390 g`). | Inyección explícita de `net_content` y `warnings` desde la ficha del SKU en PostgreSQL + revisión humana obligatoria antes de persistir. |
 | **Ruido alfa residual (`alpha` 1–10)** | *Trim* defectuoso en Pillow y halos sobre fondos oscuros. | Limpieza previa de píxeles con `alpha <= 10` antes de calcular `alpha.getbbox()`. |
 
 ---
 
-## 8. Calibración recomendada antes de escalar
+## 9. Calibración recomendada antes de escalar
 
 Antes de habilitar la carga masiva desde internet, validar el pipeline con un **lote
 piloto de 10 a 15 productos físicos** que cubra los envases principales del catálogo:
@@ -260,8 +375,11 @@ lata (`can`), botella PET (`pet_bottle`), botella de vidrio (`glass_bottle`), bo
 brillante (`bag`), caja (`box`), Tetra Pak (`carton`) y pote con etiqueta superior (`cup`).
 
 Con ese lote verificar:
-1. Precisión del Paso A al elegir entre los 3 presets y ausencia de falsos positivos en
-   `recommended_additional_views`.
+1. Calibración de umbrales de `gemini-decision-1` para `role`, `quality_score`,
+   `has_nutrition_table`, `has_ingredients`, selección de presets y ausencia de falsos
+   positivos en `recommended_additional_views`.
 2. Diferencia real de fidelidad entre **1 foto plana** vs. **2 fotos (`front` + `top`)**
-   en Nano Banana 3.
-3. Comportamiento del umbral `ALPHA_NOISE_THRESHOLD` en envases translúcidos (PET/vidrio).
+   en Nano Banana 3 y comportamiento de `ALPHA_NOISE_THRESHOLD` en envases translúcidos
+   (PET/vidrio).
+3. Precisión de Gemini Flash en el Paso D al extraer `nutrition_table` e `ingredients`
+   tanto desde una sola foto trasera como desde dos fotos separadas (`back` + `side`).
