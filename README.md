@@ -164,8 +164,8 @@ El archivo incluye las credenciales de desarrollo del PostgreSQL definido en [`c
 APP_DATABASE_URL=postgresql+asyncpg://prodato:prodato@127.0.0.1:5432/prodato_dev
 ```
 
-La aplicación carga `.env.dev` por defecto. Las variables de configuración utilizan el prefijo `APP_`.
-Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG`, `APP_ALLOWED_ORIGINS`, los buckets de GCS (`APP_GCS_*`) y las credenciales de OpenAI (`APP_OPENAI_*`) en ese archivo según tu entorno.
+La aplicación carga `.env.dev` por defecto. Las variables de configuración propias utilizan el prefijo `APP_`.
+Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG`, `APP_ALLOWED_ORIGINS`, los buckets de GCS (`APP_GCS_*`), las credenciales de OpenAI (`APP_OPENAI_*`) y las variables estándar de Google GenAI sin prefijo (`GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) en ese archivo según tu entorno.
 
 ### 3. Iniciar PostgreSQL
 

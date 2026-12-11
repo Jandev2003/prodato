@@ -98,3 +98,25 @@ def test_configure_logging_dev_and_sql_echo_toggle(
     assert "sqlalchemy.engine" in output
     with pytest.raises(json.JSONDecodeError):
         json.loads(output.strip())
+
+
+def test_google_genai_settings_load_without_app_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GOOGLE_GENAI_USE_ENTERPRISE", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
+
+    default_settings = _make_settings()
+    assert default_settings.GOOGLE_GENAI_USE_ENTERPRISE is False
+    assert default_settings.GOOGLE_CLOUD_PROJECT is None
+    assert default_settings.GOOGLE_CLOUD_LOCATION is None
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "prodato-dev")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "global")
+
+    configured_settings = _make_settings()
+    assert configured_settings.GOOGLE_GENAI_USE_ENTERPRISE is True
+    assert configured_settings.GOOGLE_CLOUD_PROJECT == "prodato-dev"
+    assert configured_settings.GOOGLE_CLOUD_LOCATION == "global"

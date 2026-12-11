@@ -28,6 +28,21 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_IMAGE_MODEL: str = "gpt-image-1.5"
 
+    # Google GenAI en modo Enterprise / Vertex AI. Usan validation_alias para
+    # leerse sin el prefijo APP_ y coincidir con las variables estándar de google-genai.
+    GOOGLE_GENAI_USE_ENTERPRISE: bool = Field(
+        default=False,
+        validation_alias="GOOGLE_GENAI_USE_ENTERPRISE",
+    )
+    GOOGLE_CLOUD_PROJECT: str | None = Field(
+        default=None,
+        validation_alias="GOOGLE_CLOUD_PROJECT",
+    )
+    GOOGLE_CLOUD_LOCATION: str | None = Field(
+        default=None,
+        validation_alias="GOOGLE_CLOUD_LOCATION",
+    )
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / f".env.{os.getenv('APP_ENV', 'dev')}",
         env_file_encoding="utf-8",
