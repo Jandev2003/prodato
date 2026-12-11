@@ -170,8 +170,9 @@ Las fotos se envían en `input` precedidas por etiquetas de texto explícitas (`
    - `top_visible_in_front` (`noul`): verifica si la tapa/cierre ya se aprecia en la
      frontal elegida.
    - `brand_on_top` (`noul`): detecta envases bajos cuya marca principal está en la tapa.
-   - `packaging_guess` (`choice`): `can`, `pet_bottle`, `glass_bottle`, `bag`, `box`,
-     `carton`, `jar`, `cup`.
+   - `packaging_guess` (`choice`): `can`, `pet_bottle`, `glass_bottle`, `bag`, `pouch`,
+     `box`, `carton`, `jar`, `tub`, `other` (fuente única: `PackagingType` en
+     `app/domain/product.py`).
 
 ### Lógica determinista en el backend y reglas de recomendación
 
@@ -372,7 +373,7 @@ Antes de confirmar el paso a GCS y PostgreSQL:
 Antes de habilitar la carga masiva desde internet, validar el pipeline con un **lote
 piloto de 10 a 15 productos físicos** que cubra los envases principales del catálogo:
 lata (`can`), botella PET (`pet_bottle`), botella de vidrio (`glass_bottle`), bolsa
-brillante (`bag`), caja (`box`), Tetra Pak (`carton`) y pote con etiqueta superior (`cup`).
+brillante (`bag`), caja (`box`), Tetra Pak (`carton`) y pote con etiqueta superior (`tub`).
 
 Con ese lote verificar:
 1. Calibración de umbrales de `gemini-decision-1` para `role`, `quality_score`,

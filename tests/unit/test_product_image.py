@@ -2,11 +2,17 @@ from uuid import uuid4
 
 import pytest
 
+from app.domain.product import PackagingType
 from app.domain.product_image import (
     ImageArtifact,
     InvalidProductImageError,
     ProductImage,
     build_product_image_keys,
+)
+from app.services.image_generation.prompts import (
+    DEFAULT_MATERIAL_HINT,
+    PACKAGING_MATERIAL_HINTS,
+    get_material_hint,
 )
 
 
@@ -115,7 +121,9 @@ def test_product_image_rejects_duplicate_object_keys() -> None:
             original_mime_type="image/png",
             original=ImageArtifact(duplicate_key, 1000, 1000, 100_000),
             webp=ImageArtifact(duplicate_key, 1000, 1000, 50_000),
-            thumb=ImageArtifact(f"products/{product_id}/x/thumb.webp", 400, 400, 10_000),
+            thumb=ImageArtifact(
+                f"products/{product_id}/x/thumb.webp", 400, 400, 10_000
+            ),
         )
 
 
@@ -134,3 +142,16 @@ def test_product_image_mutations_update_fields() -> None:
     image.set_alt_text(None)
     assert image.is_primary is False
     assert image.alt_text is None
+
+
+def test_all_packaging_types_have_material_hints_except_other() -> None:
+    expected = set(PackagingType) - {PackagingType.OTHER}
+
+    assert set(PACKAGING_MATERIAL_HINTS) == expected
+    assert (
+        get_material_hint(PackagingType.TUB)
+        == PACKAGING_MATERIAL_HINTS[PackagingType.TUB]
+    )
+    assert get_material_hint("  tub ") == PACKAGING_MATERIAL_HINTS[PackagingType.TUB]
+    assert get_material_hint(PackagingType.OTHER) == DEFAULT_MATERIAL_HINT
+    assert get_material_hint("unknown") == DEFAULT_MATERIAL_HINT

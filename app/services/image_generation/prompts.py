@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from typing import Literal
 
+from app.domain.product import PackagingType
+
 CameraPreset = Literal[
     "front_subtle_elevation",
     "front_minimal",
@@ -10,34 +12,34 @@ CameraPreset = Literal[
 ]
 
 # Pistas exclusivamente de materialidad y textura: no fijan ángulo de cámara ni inventan tapas.
-PACKAGING_MATERIAL_HINTS: dict[str, str] = {
-    "can": "brushed tinplate rims, realistic metal sheen, and satin printed label",
-    "pet_bottle": (
+PACKAGING_MATERIAL_HINTS: dict[PackagingType, str] = {
+    PackagingType.CAN: "brushed tinplate rims, realistic metal sheen, and satin printed label",
+    PackagingType.PET_BOTTLE: (
         "translucent PET plastic sheen, natural liquid depth and refraction, "
         "and crisp label adhesion"
     ),
-    "glass_bottle": (
+    PackagingType.GLASS_BOTTLE: (
         "authentic glass reflections, liquid transparency, and realistic studio highlights"
     ),
-    "bag": (
+    PackagingType.BAG: (
         "flexible laminated foil/plastic with natural subtle crinkles, soft sheen, "
         "and heat-sealed edges"
     ),
-    "box": (
+    PackagingType.BOX: (
         "rigid paperboard with crisp folded edges and subtle matte or satin "
         "cardboard texture"
     ),
-    "carton": (
+    PackagingType.CARTON: (
         "laminated beverage paperboard with clean corner creases and soft studio sheen"
     ),
-    "jar": (
+    PackagingType.JAR: (
         "realistic glass or rigid plastic body with authentic lid texture "
         "and crisp highlights"
     ),
-    "tub": (
+    PackagingType.TUB: (
         "molded food-grade plastic container with subtle satin sheen and crisp lid rim"
     ),
-    "pouch": (
+    PackagingType.POUCH: (
         "flexible stand-up pouch with natural laminated sheen and soft structural folds"
     ),
 }
@@ -66,18 +68,23 @@ CAMERA_PRESET_PROMPTS: dict[CameraPreset, str] = {
 }
 
 
-def get_material_hint(packaging: str | None) -> str:
+def get_material_hint(packaging: PackagingType | str | None) -> str:
     """Resuelve la pista de materialidad para un código `packaging` con fallback neutro."""
     if not packaging:
         return DEFAULT_MATERIAL_HINT
-    normalized = packaging.strip().lower()
-    return PACKAGING_MATERIAL_HINTS.get(normalized, DEFAULT_MATERIAL_HINT)
+    if isinstance(packaging, PackagingType):
+        return PACKAGING_MATERIAL_HINTS.get(packaging, DEFAULT_MATERIAL_HINT)
+    try:
+        resolved = PackagingType(packaging.strip().lower())
+    except ValueError:
+        return DEFAULT_MATERIAL_HINT
+    return PACKAGING_MATERIAL_HINTS.get(resolved, DEFAULT_MATERIAL_HINT)
 
 
 def build_generation_prompt(
     camera_preset: CameraPreset,
     *,
-    packaging: str | None = None,
+    packaging: PackagingType | str | None = None,
     has_top_reference: bool = False,
     net_content: str | None = None,
     warnings: Sequence[str] | None = None,

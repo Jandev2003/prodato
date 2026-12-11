@@ -21,6 +21,21 @@ class NetContentUnit(StrEnum):
     UNIT = "unit"
 
 
+class PackagingType(StrEnum):
+    """Catálogo cerrado de códigos de envase físico del dominio."""
+
+    CAN = "can"
+    PET_BOTTLE = "pet_bottle"
+    GLASS_BOTTLE = "glass_bottle"
+    BAG = "bag"
+    POUCH = "pouch"
+    BOX = "box"
+    CARTON = "carton"
+    JAR = "jar"
+    TUB = "tub"
+    OTHER = "other"
+
+
 class InvalidProductError(ValueError):
     pass
 
@@ -88,7 +103,7 @@ class Product:
     category_id: UUID | None = None
     net_content_value: Decimal | None = None
     net_content_unit: NetContentUnit | None = None
-    packaging: str | None = None
+    packaging: PackagingType | None = None
     created_at: datetime = field(default_factory=_now)
     updated_at: datetime = field(default_factory=_now)
 
@@ -96,6 +111,14 @@ class Product:
         self.name = self.name.strip()
         if self.short_name is not None:
             self.short_name = self.short_name.strip()
+        if self.packaging is not None and not isinstance(self.packaging, PackagingType):
+            normalized_packaging = self.packaging.strip().lower()
+            try:
+                self.packaging = PackagingType(normalized_packaging)
+            except ValueError as exc:
+                raise InvalidProductError(
+                    f"packaging inválido: {self.packaging!r}"
+                ) from exc
         self._validate()
 
     def _validate(self) -> None:

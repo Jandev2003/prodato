@@ -7,6 +7,7 @@ from app.domain.barcode import Barcode, InvalidBarcodeError
 from app.domain.product import (
     InvalidProductError,
     NetContentUnit,
+    PackagingType,
     Product,
     ProductAlias,
     ProductBarcode,
@@ -46,11 +47,27 @@ def test_product_does_not_require_inline_barcode_and_validates_fields() -> None:
         short_name="  Inca Kola 500 ml ",
         net_content_value=Decimal(500),
         net_content_unit=NetContentUnit.ML,
-        packaging="pet_bottle",
+        packaging=PackagingType.PET_BOTTLE,
     )
 
     assert product.name == "Gaseosa Inca Kola Original 500 ml"
     assert product.short_name == "Inca Kola 500 ml"
+    assert product.packaging is PackagingType.PET_BOTTLE
+
+
+def test_product_normalizes_and_validates_packaging() -> None:
+    product = Product(
+        name="Leche Evaporada Gloria 390 g",
+        packaging="  CAN ",  # type: ignore[arg-type]
+    )
+
+    assert product.packaging is PackagingType.CAN
+
+    with pytest.raises(InvalidProductError):
+        Product(
+            name="Yogur Gloria 150 g",
+            packaging="cup",  # type: ignore[arg-type]
+        )
 
 
 def test_product_rejects_incomplete_net_content() -> None:
