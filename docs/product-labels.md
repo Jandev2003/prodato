@@ -2,8 +2,9 @@
 
 Este documento define la estructura tipada con **Pydantic** para la tabla
 **`product_labels`** (relación `1 : 0..1` con `products`, ver
-[database-erd.drawio](database-erd.drawio)) y sus campos `JSONB`: `allergens`, `traces`,
-`nutrition_table` y `extraction_metadata`.
+[database-erd.drawio](database-erd.drawio)), sus arreglos nativos de códigos
+(`allergens` y `traces` en `VARCHAR(30)[]`) y sus campos `JSONB` (`nutrition_table` y
+`extraction_metadata`).
 
 Estos datos se capturan en el **Paso D** del pipeline descrito en
 [product-image-pipeline.md](product-image-pipeline.md) a partir de las fotos fuente
@@ -12,17 +13,24 @@ en PostgreSQL.
 
 ---
 
-## 1. Principio de diseño: `JSONB` siempre tipado con Pydantic
+## 1. Principio de diseño: tipos nativos y `JSONB` siempre tipado con Pydantic
 
-Usar `JSONB` en PostgreSQL **no significa trabajar sin esquema**. Cada columna `JSONB` de
-`product_labels` tiene un modelo **Pydantic** como única fuente de verdad que cubre todo
-el ciclo de vida del dato:
+- **`allergens` y `traces` usan `VARCHAR(30)[]` (array nativo de PostgreSQL):** al ser
+  listas planas de códigos canónicos (el texto literal completo ya vive en
+  `ingredients_text`), el array nativo es más compacto y estricto a nivel de tipo que
+  `JSONB`, mapea directo a `list[str]` en SQLAlchemy/`asyncpg` y soporta índices `GIN`
+  con operadores `@>` y `&&`.
+- **`nutrition_table` y `extraction_metadata` usan `JSONB` validado con Pydantic:** usar
+  `JSONB` en PostgreSQL **no significa trabajar sin esquema**. Cada columna estructurada
+  de `product_labels` tiene un modelo **Pydantic** como única fuente de verdad que cubre
+  todo el ciclo de vida del dato:
 
 1. **Extracción con IA (Paso D):** define el `response_schema` enviado a Gemini Flash.
 2. **Validación HTTP (FastAPI):** valida las ediciones del operador antes de aprobar y
    genera el contrato OpenAPI para POS, inventarios y tiendas virtuales.
-3. **Persistencia (`JSONB`):** solo se serializa con `model_dump(mode="json")` ya
-   validado y al leer se reconstruye con `model_validate(...)`.
+3. **Persistencia (`VARCHAR(30)[]` / `JSONB`):** solo se persisten valores ya validados
+   por Pydantic (`model_dump(mode="json")` para `JSONB` y `[c.value for c in ...]` para
+   arrays) y al leer se reconstruyen con `model_validate(...)`.
 4. **Evolución controlada:** `schema_version` permite evolucionar la estructura futura sin
    romper registros existentes.
 
@@ -32,8 +40,8 @@ el ciclo de vida del dato:
 | :--- | :--- | :--- | :--- |
 | `product_id` | `UUID PK, FK` | `UUID` | Relación `1 : 0..1` con `products.id` (`ON DELETE CASCADE`). |
 | `ingredients_text` | `TEXT NULL` | `str \| None` | Lista literal de ingredientes en español tal como figura en el envase. |
-| `allergens` | `JSONB NULL` | `list[AllergenCode] \| None` | Códigos canónicos deduplicados de alérgenos declarados (*"Contiene..."*). |
-| `traces` | `JSONB NULL` | `list[AllergenCode] \| None` | Códigos canónicos deduplicados de trazas (*"Puede contener..."*). |
+| `allergens` | `VARCHAR(30)[] NULL` | `list[AllergenCode] \| None` | Códigos canónicos deduplicados de alérgenos declarados (*"Contiene..."*). |
+| `traces` | `VARCHAR(30)[] NULL` | `list[AllergenCode] \| None` | Códigos canónicos deduplicados de trazas (*"Puede contener..."*). |
 | `nutrition_table` | `JSONB NULL` | `NutritionTable \| None` | Información nutricional estandarizada (compatible con Open Food Facts). |
 | `extraction_metadata` | `JSONB NULL` | `ExtractionMetadata \| None` | Trazabilidad del origen, modelo, prompt y fotos fuente usadas. |
 | `created_at` / `updated_at` | `TIMESTAMPTZ NOT NULL` | `datetime` | Auditoría temporal. |
@@ -213,16 +221,22 @@ class ProductLabelData(BaseModel):
 ### 1. `CheckConstraint` mínimos de sanidad en PostgreSQL
 
 Aunque la validación fina (enums, rangos numéricos, deduplicación y `schema_version`)
-vive en Pydantic, conviene agregar restricciones mínimas de tipo JSON en
-`product_labels` para impedir escrituras malformadas desde scripts o migraciones manuales:
+vive en Pydantic, conviene agregar restricciones mínimas en `product_labels` para impedir
+escrituras malformadas desde scripts o migraciones manuales:
 
 ```sql
 CHECK (ingredients_text IS NULL OR btrim(ingredients_text) <> '')
-CHECK (allergens IS NULL OR jsonb_typeof(allergens) = 'array')
-CHECK (traces IS NULL OR jsonb_typeof(traces) = 'array')
+CHECK (allergens IS NULL OR array_position(allergens, NULL) IS NULL)
+CHECK (traces IS NULL OR array_position(traces, NULL) IS NULL)
 CHECK (nutrition_table IS NULL OR jsonb_typeof(nutrition_table) = 'object')
 CHECK (extraction_metadata IS NULL OR jsonb_typeof(extraction_metadata) = 'object')
 ```
+
+`VARCHAR(30)[]` ya garantiza a nivel de tipo de columna que `allergens` y `traces` solo
+contienen arreglos de texto (sin números ni objetos), y `array_position(..., NULL) IS NULL`
+evita elementos `NULL` dentro del array. Si más adelante se habilitan filtros por
+alérgenos en tiendas virtuales, ambos campos admiten índices `GIN` directamente en
+PostgreSQL (`allergens @> ARRAY['milk']::varchar[]`).
 
 ### 2. Usar lista (no `dict`) en el `response_schema` de Gemini Flash (Paso D)
 
