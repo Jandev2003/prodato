@@ -145,7 +145,7 @@ Antes de invocar modelos generativos, el backend envía todas las fotos cargadas
 - **Visión nativa con control de costo:** acepta múltiples imágenes con parámetro
   `resolution` (`medium` es suficiente para distinguir ángulos, tapa visible, reflejos y
   legibilidad general) y cuesta USD 0.10 / 1M tokens de entrada (USD 0 salida).
-- **Stack unificado:** usa el mismo SDK (`google-genai`), credenciales y facturación que
+- **Stack unificado:** usa el mismo SDK (`google-genai`), credenciales (ADC / Vertex AI) y facturación que
   Nano Banana 3, Gemini Flash y GCS. Al estar la Decisions API en `v1beta`, conviene
   encapsular la llamada detrás de una interfaz pequeña de servicio en el backend.
 

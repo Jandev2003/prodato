@@ -108,15 +108,37 @@ def test_google_genai_settings_load_without_app_prefix(
     monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
 
     default_settings = _make_settings()
-    assert default_settings.GOOGLE_GENAI_USE_ENTERPRISE is False
+    assert default_settings.GOOGLE_GENAI_USE_ENTERPRISE is True
     assert default_settings.GOOGLE_CLOUD_PROJECT is None
     assert default_settings.GOOGLE_CLOUD_LOCATION is None
 
-    monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "false")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "prodato-dev")
     monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "global")
 
     configured_settings = _make_settings()
-    assert configured_settings.GOOGLE_GENAI_USE_ENTERPRISE is True
+    assert configured_settings.GOOGLE_GENAI_USE_ENTERPRISE is False
     assert configured_settings.GOOGLE_CLOUD_PROJECT == "prodato-dev"
     assert configured_settings.GOOGLE_CLOUD_LOCATION == "global"
+
+
+def test_gemini_model_settings_defaults_and_app_prefix_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("APP_GEMINI_CLASSIFIER_MODEL", raising=False)
+    monkeypatch.delenv("APP_GEMINI_IMAGE_MODEL", raising=False)
+    monkeypatch.delenv("APP_GEMINI_EXTRACTOR_MODEL", raising=False)
+
+    default_settings = _make_settings()
+    assert default_settings.GEMINI_CLASSIFIER_MODEL == "gemini-decision-1"
+    assert default_settings.GEMINI_IMAGE_MODEL == "gemini-nano-banana-3"
+    assert default_settings.GEMINI_EXTRACTOR_MODEL == "gemini-3.8-flash"
+
+    monkeypatch.setenv("APP_GEMINI_CLASSIFIER_MODEL", "gemini-decision-custom")
+    monkeypatch.setenv("APP_GEMINI_IMAGE_MODEL", "gemini-nano-banana-custom")
+    monkeypatch.setenv("APP_GEMINI_EXTRACTOR_MODEL", "gemini-flash-custom")
+
+    configured_settings = _make_settings()
+    assert configured_settings.GEMINI_CLASSIFIER_MODEL == "gemini-decision-custom"
+    assert configured_settings.GEMINI_IMAGE_MODEL == "gemini-nano-banana-custom"
+    assert configured_settings.GEMINI_EXTRACTOR_MODEL == "gemini-flash-custom"

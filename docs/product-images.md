@@ -114,11 +114,11 @@ sequenceDiagram
 
 ### 2.1 Parámetros recomendados para la API de Gemini (`Decisions API`, `Nano Banana 3` y `Flash`)
 
-- **SDK y cliente:** `google-genai` (`google.genai.Client`) autenticado con `APP_GEMINI_API_KEY` (`api_version="v1beta"` para la Decisions API).
+- **SDK y cliente:** `google-genai` (`google.genai.Client`) en modo **Enterprise / Vertex AI** autenticado mediante **ADC (*Application Default Credentials*)** (`GOOGLE_GENAI_USE_ENTERPRISE=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`; con `api_version="v1beta"` para la Decisions API).
 - **Modelos:**
   - **Selector multimodal (Paso A):** `APP_GEMINI_CLASSIFIER_MODEL` (por defecto `gemini-decision-1` vía Google Decisions API; evalúa roles, calidad, presets y banderas `has_nutrition_table` / `has_ingredients` con `resolution="medium"` y 0 tokens de salida).
   - **Generación de estudio (Paso B):** `APP_GEMINI_IMAGE_MODEL` (por defecto `gemini-nano-banana-3`).
-  - **Extracción de etiqueta (Paso D):** `APP_GEMINI_EXTRACTOR_MODEL` (modelo multimodal tipo Gemini Flash con salida JSON estructurada para `nutrition_table` e `ingredients`; solo se invoca cuando el Paso A devuelve `extraction_indices` no vacío; ver [product-image-pipeline.md](product-image-pipeline.md)).
+  - **Extracción de etiqueta (Paso D):** `APP_GEMINI_EXTRACTOR_MODEL` (por defecto `gemini-3.8-flash`; modelo multimodal con salida JSON estructurada para `nutrition_table` e `ingredients`; solo se invoca cuando el Paso A devuelve `extraction_indices` no vacío; ver [product-image-pipeline.md](product-image-pipeline.md)).
 - **Opciones clave para `Nano Banana 3`:**
   - `background="transparent"` y `output_mime_type="image/png"` para obtener `RGBA` *lossless* con canal alfa nativo.
   - `resolution="2K"` y relación `1:1` para archivar un maestro en el bucket privado por encima de los `1200×1200 px` de `web.webp` sin reescalar.
@@ -165,11 +165,14 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
   - `APP_GCS_PRIVATE_BUCKET_NAME`
   - `APP_GCS_PUBLIC_BASE_URL`
   - `APP_GCS_SIGNED_URL_EXPIRE_SECONDS` (default: `600`)
-- **Pipeline con Gemini API (variables objetivo del pipeline, pendientes de reemplazar `APP_OPENAI_*` en `app/core/config.py`):**
-  - `APP_GEMINI_API_KEY`
+- **Google GenAI / Vertex AI con ADC (`app/core/config.py`, sin prefijo `APP_` para coincidir con `google-genai`):**
+  - `GOOGLE_GENAI_USE_ENTERPRISE` (default: `true`)
+  - `GOOGLE_CLOUD_PROJECT`
+  - `GOOGLE_CLOUD_LOCATION` (ej. `global`)
+- **Modelos del pipeline de Gemini (`app/core/config.py`):**
   - `APP_GEMINI_CLASSIFIER_MODEL` (default: `gemini-decision-1` vía Google Decisions API para el Paso A)
   - `APP_GEMINI_IMAGE_MODEL` (default: `gemini-nano-banana-3` para el Paso B)
-  - `APP_GEMINI_EXTRACTOR_MODEL` (modelo multimodal tipo Gemini Flash con salida JSON estructurada para el Paso D: `nutrition_table` e `ingredients`)
+  - `APP_GEMINI_EXTRACTOR_MODEL` (default: `gemini-3.8-flash` con salida JSON estructurada para el Paso D: `nutrition_table` e `ingredients`)
 - **Implementación de dominio y persistencia:**
   - Entidad de dominio y generador de claves: [`app/domain/product_image.py`](../app/domain/product_image.py)
   - Modelo ORM SQLAlchemy: [`app/models/product_image.py`](../app/models/product_image.py)

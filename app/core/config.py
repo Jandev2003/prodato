@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, SecretStr
+from pydantic import Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -24,14 +24,10 @@ class Settings(BaseSettings):
     GCS_PUBLIC_BASE_URL: str | None = None
     GCS_SIGNED_URL_EXPIRE_SECONDS: int = Field(default=600, gt=0)
 
-    # Generación de imágenes de productos con fondo transparente mediante OpenAI API
-    OPENAI_API_KEY: SecretStr | None = None
-    OPENAI_IMAGE_MODEL: str = "gpt-image-1.5"
-
-    # Google GenAI en modo Enterprise / Vertex AI. Usan validation_alias para
+    # Google GenAI en modo Enterprise / Vertex AI con ADC. Usan validation_alias para
     # leerse sin el prefijo APP_ y coincidir con las variables estándar de google-genai.
     GOOGLE_GENAI_USE_ENTERPRISE: bool = Field(
-        default=False,
+        default=True,
         validation_alias="GOOGLE_GENAI_USE_ENTERPRISE",
     )
     GOOGLE_CLOUD_PROJECT: str | None = Field(
@@ -42,6 +38,11 @@ class Settings(BaseSettings):
         default=None,
         validation_alias="GOOGLE_CLOUD_LOCATION",
     )
+
+    # Modelos del pipeline de imágenes y extracción de etiquetas en Google Gemini (Vertex AI)
+    GEMINI_CLASSIFIER_MODEL: str = "gemini-decision-1"
+    GEMINI_IMAGE_MODEL: str = "gemini-nano-banana-3"
+    GEMINI_EXTRACTOR_MODEL: str = "gemini-3.8-flash"
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / f".env.{os.getenv('APP_ENV', 'dev')}",
