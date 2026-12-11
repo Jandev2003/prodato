@@ -1,17 +1,23 @@
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import CheckConstraint
 
 from app.domain.product import PackagingType
 from app.domain.product_image import (
+    CameraPreset,
+    DraftStatus,
     ImageArtifact,
     InvalidProductImageError,
     ProductImage,
     build_product_image_keys,
 )
+from app.models.product_image_draft import ProductImageDraft
 from app.services.image_generation.prompts import (
+    CAMERA_PRESET_PROMPTS,
     DEFAULT_MATERIAL_HINT,
     PACKAGING_MATERIAL_HINTS,
+    build_generation_prompt,
     get_material_hint,
 )
 
@@ -155,3 +161,31 @@ def test_all_packaging_types_have_material_hints_except_other() -> None:
     assert get_material_hint("  tub ") == PACKAGING_MATERIAL_HINTS[PackagingType.TUB]
     assert get_material_hint(PackagingType.OTHER) == DEFAULT_MATERIAL_HINT
     assert get_material_hint("unknown") == DEFAULT_MATERIAL_HINT
+
+
+def test_all_camera_presets_have_prompts() -> None:
+    assert set(CAMERA_PRESET_PROMPTS) == set(CameraPreset)
+
+    prompt = build_generation_prompt(
+        CameraPreset.FRONT_SUBTLE_ELEVATION,
+        packaging=PackagingType.CAN,
+    )
+    assert CAMERA_PRESET_PROMPTS[CameraPreset.FRONT_SUBTLE_ELEVATION] in prompt
+
+
+def test_product_image_draft_constraints_match_domain_enums() -> None:
+    constraints = {
+        c.name: str(c.sqltext)
+        for c in ProductImageDraft.__table__.constraints
+        if isinstance(c, CheckConstraint)
+    }
+
+    expected_statuses = ", ".join(repr(status.value) for status in DraftStatus)
+    expected_presets = ", ".join(repr(preset.value) for preset in CameraPreset)
+
+    assert constraints["ck_product_image_drafts_status_valid"] == (
+        f"status IN ({expected_statuses})"
+    )
+    assert constraints["ck_product_image_drafts_camera_preset_valid"] == (
+        f"camera_preset IS NULL OR camera_preset IN ({expected_presets})"
+    )

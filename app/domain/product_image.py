@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from uuid import UUID, uuid4
 
 MAX_ALT_TEXT_LENGTH = 255
@@ -7,6 +8,27 @@ MAX_MIME_TYPE_LENGTH = 50
 ALLOWED_ORIGINAL_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 WEBP_MAX_DIMENSION = 1200
 THUMB_MAX_DIMENSION = 400
+
+
+class CameraPreset(StrEnum):
+    """Catálogo cerrado de presets de cámara para la generación de estudio."""
+
+    FRONT_SUBTLE_ELEVATION = "front_subtle_elevation"
+    FRONT_MINIMAL = "front_minimal"
+    KEEP_ORIGINAL_ANGLE = "keep_original_angle"
+
+
+class DraftStatus(StrEnum):
+    """Estados del ciclo de vida de un borrador en la cola de revisión."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    PENDING_REVIEW = "pending_review"
+    NEEDS_BETTER_INPUT = "needs_better_input"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    EXPIRED = "expired"
 
 
 class InvalidProductImageError(ValueError):
@@ -24,7 +46,11 @@ def build_product_image_keys(
 ) -> tuple[str, str, str]:
     """Construye las claves relativas en GCS para original, web.webp y thumb.webp."""
     normalized_ext = original_extension.strip().lstrip(".").lower()
-    if not normalized_ext or not normalized_ext.isascii() or not normalized_ext.isalnum():
+    if (
+        not normalized_ext
+        or not normalized_ext.isascii()
+        or not normalized_ext.isalnum()
+    ):
         raise InvalidProductImageError(
             "original_extension debe contener solo letras o dígitos ASCII"
         )

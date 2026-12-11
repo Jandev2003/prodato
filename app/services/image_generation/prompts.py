@@ -1,15 +1,9 @@
 """Plantillas y ensamblado determinista de prompts para el Paso B del pipeline de imágenes."""
 
 from collections.abc import Sequence
-from typing import Literal
 
 from app.domain.product import PackagingType
-
-CameraPreset = Literal[
-    "front_subtle_elevation",
-    "front_minimal",
-    "keep_original_angle",
-]
+from app.domain.product_image import CameraPreset
 
 # Pistas exclusivamente de materialidad y textura: no fijan ángulo de cámara ni inventan tapas.
 PACKAGING_MATERIAL_HINTS: dict[PackagingType, str] = {
@@ -49,18 +43,18 @@ DEFAULT_MATERIAL_HINT = (
 )
 
 CAMERA_PRESET_PROMPTS: dict[CameraPreset, str] = {
-    "front_subtle_elevation": (
+    CameraPreset.FRONT_SUBTLE_ELEVATION: (
         "Shoot straight-on (0 degrees horizontal) from a subtle elevated hero angle "
         "(6 to 10 degrees above eye level) so the top edge or closure is naturally "
         "visible in realistic 3D perspective without distorting the front label."
     ),
-    "front_minimal": (
+    CameraPreset.FRONT_MINIMAL: (
         "Shoot straight-on (0 degrees horizontal) with minimal vertical elevation "
         "(0 to 3 degrees). Add realistic studio lighting, cylindrical or dimensional "
         "volume, and tactile material texture without inventing any unseen top lid or "
         "closure mechanism."
     ),
-    "keep_original_angle": (
+    CameraPreset.KEEP_ORIGINAL_ANGLE: (
         "Preserve the exact camera angle and perspective of the input product photo "
         "while elevating lighting, material realism, and lens sharpness to commercial "
         "studio quality."
