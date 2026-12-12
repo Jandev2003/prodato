@@ -29,28 +29,29 @@ envían todas las fotos crudas sin filtrar.
 
 ```mermaid
 flowchart LR
-    In["Entrada flexible (1 a 4 fotos): internet, celular o híbrido"]
+    In["Entrada flexible (1 a 4 fotos): internet, celular, híbrido o lote automático"]
+    StageIn["Staging inicial: validar + EXIF -> GCS privado (drafts/{draft_id}/sources/) + product_image_drafts (pending -> processing)"]
     StepA["Paso A: Selector multimodal - Decisions API (gemini-decision-1)"]
     ReviewA{"¿Falta vista crítica o override manual?"}
-    StepB["Paso B: Generador de estudio - Nano Banana 3 (2K RGBA)"]
-    StepC["Paso C: Limpieza alfa + Pillow y vista previa"]
+    StepB["Paso B: Generador de estudio - Nano Banana 3 (2K RGBA / modo Batch)"]
+    StepC["Paso C: Pillow (limpieza alfa <= 10, trim + padding) -> drafts/{draft_id}/generated.png"]
     HasLabel{"¿Hay fotos con nutrition_table o ingredients?"}
     StepD["Paso D: Extracción de etiqueta - Gemini Flash (JSON estructurado)"]
-    Approve{"Aprobación humana (imagen + datos)"}
-    Persist["Persistencia definitiva (GCS + PostgreSQL)"]
+    Queue["Cola de revisión: product_image_drafts (pending_review · TTL 30 días)"]
+    Approve{"Revisión diferida y aprobación humana (Signed URLs V4)"}
+    Persist["Persistencia definitiva: copiar maestro y fuentes en GCS privado + generar WebP en GCS público + PostgreSQL"]
 
-    In --> StepA
+    In --> StageIn --> StepA
     StepA --> ReviewA
     ReviewA -->|"Listo o plan B automático"| StepB
-    ReviewA -->|"Operador agrega foto faltante"| StepA
-    StepB --> StepC
-    StepC --> Approve
+    ReviewA -->|"needs_better_input (operador agrega foto)"| StageIn
+    StepB --> StepC --> Queue
 
     StepA --> HasLabel
-    HasLabel -->|"Sí (fotos deduplicadas)"| StepD
-    HasLabel -->|"No (ej. solo 1 foto frontal)"| Approve
-    StepD --> Approve
+    HasLabel -->|"Sí (fotos deduplicadas)"| StepD --> Queue
+    HasLabel -->|"No (ej. solo 1 foto frontal)"| Queue
 
+    Queue --> Approve
     Approve -->|"Rechazada (ajuste/reintento)"| StepB
     Approve -->|"Aprobada"| Persist
 ```
@@ -66,6 +67,12 @@ flowchart LR
 3. **Fidelidad estricta de datos:** marca, ilustraciones, contenido neto (`net_content`),
    sellos octogonales, ingredientes y valores nutricionales se protegen mediante
    restricciones explícitas y aprobación humana antes de persistir.
+4. **Cola de revisión (*staging*) desacoplada y compatible con Batch API:** el
+   procesamiento automático guarda sus resultados intermedios en `product_image_drafts` y
+   en el prefijo `drafts/{draft_id}/` del bucket privado de GCS (TTL de **30 días**) para
+   revisarlos de forma diferida con Signed URLs V4. Esto elimina los problemas de
+   latencia/*timeouts* HTTP y habilita el uso de la **Batch API de Gemini** (~50 % menor
+   costo) para lotes automáticos.
 
 ---
 
@@ -315,7 +322,7 @@ para no añadir latencia al operador.
 
 ---
 
-## 7. Paso C — Post-procesamiento con Pillow y aprobación humana
+## 7. Paso C — Post-procesamiento con Pillow, cola de revisión (*staging*) y aprobación diferida
 
 Además del procesamiento definido en [product-images.md](product-images.md) (validación de
 bytes, `ImageOps.exif_transpose`, `web.webp` y `thumb.webp`), el trabajo con modelos de
@@ -337,9 +344,42 @@ Orden recomendado en `asyncio.to_thread(...)`:
 3. Confirmar transparencia real sobre el canal limpio (`alpha.getextrema()[0] < 255`).
 4. Calcular `alpha.getbbox()` sobre el canal limpio y aplicar un padding uniforme pequeño
    (`2–4%`) para mantener proporciones homogéneas entre productos.
-5. Devolver vista previa al operador (idealmente previsualizable sobre fondo claro y
-   oscuro) junto con el borrador editable de `nutrition_table` e `ingredients` si el
-   Paso D se ejecutó.
+5. Guardar el PNG maestro definitivo (ya limpio y recortado) en
+   `drafts/{draft_id}/generated.png` dentro del bucket privado de GCS y actualizar
+   `product_image_drafts` a `status = 'pending_review'` (junto con `decision_payload`,
+   `extracted_label` del Paso D si se ejecutó y `expires_at` a 30 días).
+
+### Cola de revisión (*staging*), TTL de 30 días y modo Batch
+
+El flujo no depende de una vista previa efímera en la misma petición HTTP; pasa a una
+**cola de revisión persistida**:
+
+- **Almacenamiento temporal en GCS (bucket privado):** las fotos fuente (ya validadas y
+  normalizadas en orientación EXIF durante la ingesta) y el PNG maestro limpio se
+  almacenan en `prodato-media-private-dev` (desarrollo) o `prodato-media-private`
+  (producción) bajo `drafts/{draft_id}/sources/{index}.{ext}` y
+  `drafts/{draft_id}/generated.png`. El prefijo `drafts/` dispone de una **GCS Lifecycle
+  Rule de borrado automático a 30 días**, suficiente para aprobaciones diferidas sin
+  perder trabajo pendiente.
+- **Estado en PostgreSQL (`product_image_drafts`):** registra el ciclo de vida
+  `pending` → `processing` → `pending_review` (o `needs_better_input` / `failed`) →
+  `approved` / `rejected` / `expired`, almacenando las claves en GCS privado, la salida
+  del Paso A (`camera_preset`, roles, advertencias) y el borrador JSON del Paso D
+  (`nutrition_table`, `ingredients`).
+- **Revisión y aprobación diferida (sin trabajo duplicado):** el panel consulta la bandeja
+  de pendientes (`status = 'pending_review'`) y muestra la imagen maestra exacta que se
+  publicará (sobre fondo claro y oscuro) junto a las fotos fuente mediante **Signed URLs
+  V4 temporales** del bucket privado. Al aprobar (con o sin ediciones en la etiqueta), el
+  backend **no repite** validación de subida, EXIF, limpieza alfa ni *trim*: únicamente
+  genera `web.webp` y `thumb.webp` a partir de `drafts/{draft_id}/generated.png`,
+  copia/mueve internamente en GCS (sin re-subir bytes) el maestro y las fotos fuente a sus
+  rutas definitivas en el bucket privado, sube `web.webp` y `thumb.webp` al bucket
+  público, e inserta `product_images`, `product_source_images` y `product_labels` en una
+  transacción marcando el borrador como `approved`.
+- **Ventaja operativa adicional (latencia y Batch API):** desacoplar el procesamiento de la
+  aprobación elimina los riesgos de latencia y *timeouts* HTTP en generación 2K, y habilita
+  el uso de la **Batch API de Gemini** para procesar lotes automáticos con ~50 % menos de
+  costo.
 
 ### Checklist mínimo de aprobación humana
 
@@ -365,6 +405,7 @@ Antes de confirmar el paso a GCS y PostgreSQL:
 | **Foto de etiqueta trasera/lateral borrosa o con brillo** | Extraer valores nutricionales erróneos o gastar tokens en vano. | Baja probabilidad en `has_nutrition_table`/`has_ingredients` o `quality_score < 1.0` excluye la foto del Paso D y permite notificar al operador si desea retomar la foto. |
 | **Alucinación puntual en gramaje u octógonos** | Publicar un SKU con peso incorrecto (ej. `350 g` vs. `390 g`). | Inyección explícita de `net_content` y `warnings` desde la ficha del SKU en PostgreSQL + revisión humana obligatoria antes de persistir. |
 | **Ruido alfa residual (`alpha` 1–10)** | *Trim* defectuoso en Pillow y halos sobre fondos oscuros. | Limpieza previa de píxeles con `alpha <= 10` antes de calcular `alpha.getbbox()`. |
+| **Procesamiento automático con aprobación diferida (horas o días después)** | *Timeouts* HTTP en generación 2K o pérdida de borradores efímeros antes de revisarlos. | Cola de revisión persistida en `product_image_drafts` + prefijo `drafts/{draft_id}/` en GCS privado (`prodato-media-private-dev` / `prodato-media-private`) con Signed URLs V4, GCS Lifecycle Rule de **30 días** y compatibilidad con la **Batch API de Gemini** (~50 % menos costo). |
 
 ---
 

@@ -26,6 +26,8 @@ flowchart LR
 
     subgraph PrivateBucket["Bucket Privado (GCS)"]
         P1["products/{product_id}/{image_id}/original.{ext}"]
+        P2["products/{product_id}/sources/{source_image_id}.{ext}"]
+        P3["drafts/{draft_id}/generated.png<br/>drafts/{draft_id}/sources/{index}.{ext}<br/>(staging · Lifecycle 30 días)"]
     end
 
     subgraph PublicBucket["Bucket Público (GCS / CDN)"]
@@ -44,7 +46,7 @@ flowchart LR
 | Bucket | Visibilidad | Clave relativa (`object_key`) | Política de acceso y caché |
 | :--- | :--- | :--- | :--- |
 | **Bucket público** (`APP_GCS_PUBLIC_BUCKET_NAME`) | Lectura pública (idealmente detrás de CDN) | `products/{product_id}/{image_id}/web.webp`<br>`products/{product_id}/{image_id}/thumb.webp` | `Cache-Control: public, max-age=31536000, immutable`. Nunca se sobrescribe una clave: al reemplazar una imagen se genera un nuevo UUID (`image_id`) y se eliminan los objetos anteriores. |
-| **Bucket privado** (`APP_GCS_PRIVATE_BUCKET_NAME`) | Privado (*Uniform Bucket-Level Access*) | `products/{product_id}/{image_id}/original.{ext}` (`png`, `jpg` o `webp`) | Acceso exclusivo vía backend o mediante **Signed URL V4 temporal** (`APP_GCS_SIGNED_URL_EXPIRE_SECONDS`, por defecto `600` s). |
+| **Bucket privado** (`APP_GCS_PRIVATE_BUCKET_NAME`, ej. `prodato-media-private-dev` en dev / `prodato-media-private` en prod) | Privado (*Uniform Bucket-Level Access*) | **Definitivos:**<br>`products/{product_id}/{image_id}/original.{ext}` (`png`, `jpg` o `webp`)<br>`products/{product_id}/sources/{source_image_id}.{ext}`<br>**Staging (`product_image_drafts`):**<br>`drafts/{draft_id}/generated.png`<br>`drafts/{draft_id}/sources/{index}.{ext}` | Acceso exclusivo vía backend o mediante **Signed URL V4 temporal** (`APP_GCS_SIGNED_URL_EXPIRE_SECONDS`, por defecto `600` s). El prefijo `drafts/` tiene una **GCS Lifecycle Rule de borrado automático a 30 días** para limpiar borradores abandonados o expirados sin afectar los prefijos `products/`. |
 
 ### 1.2 Decisiones clave de almacenamiento
 
@@ -61,53 +63,75 @@ flowchart LR
    - A diferencia de una tienda cerrada, Prodato es un catálogo compartido que puede recibir fichas iniciales con fondo sólido antes de pasar por recorte con IA.
    - PostgreSQL garantiza como máximo una imagen principal por producto (`uq_product_images_primary_per_product`), pero **no** exige `has_transparency = TRUE` para marcar `is_primary = TRUE`.
    - El campo `has_transparency` (verificado realmente sobre el canal alfa) se expone en el contrato JSON para que cada consumidor decida si puede usar la imagen directamente sobre fondos de color/banners o si requiere recorte.
+5. **Cola de revisión (*staging*) persistida en el bucket privado:**
+   - En lugar de una vista previa efímera en memoria, el procesamiento automático almacena las fotos fuente y el PNG generado bajo `drafts/{draft_id}/...` en el bucket privado (`prodato-media-private-dev` en desarrollo y `prodato-media-private` en producción) y registra el estado en la tabla `product_image_drafts`.
+   - Permite aprobar horas o días después mediante **Signed URLs V4 temporales**, evita problemas de latencia/timeouts HTTP y habilita el uso de la **Batch API de Gemini** (~50 % menor costo) para lotes automáticos.
+   - El prefijo `drafts/` cuenta con una regla de ciclo de vida (*GCS Lifecycle Rule*) de borrado automático a **30 días**, además de la limpieza explícita al aprobar o descartar un borrador.
 
 ---
 
-## 2. Flujo de generación con Gemini API (Nano Banana 3) y persistencia
+## 2. Flujo de cola de revisión (*staging*), generación con Gemini API y persistencia
 
 La generación de la fotografía de estudio con fondo transparente mediante la
 **API de Google Gemini** (`gemini-nano-banana-3` con transparencia alfa nativa en
 `PNG` `2K`, precedido por el selector multimodal con **Google Decisions API**
 `gemini-decision-1` y acompañado por la extracción de `nutrition_table` e `ingredients`
 con **Gemini Flash** definidos en [product-image-pipeline.md](product-image-pipeline.md))
-se separa de la persistencia definitiva en el catálogo para evitar guardar resultados
-defectuosos en producción.
+opera como una **cola de revisión (*staging*) desacoplada de la aprobación humana**.
+
+Desacoplar el procesamiento de la aprobación evita guardar resultados defectuosos en el
+catálogo, elimina los problemas de latencia y *timeouts* HTTP durante la generación 2K,
+permite revisar borradores horas o días después y abre la puerta a procesar lotes
+automáticos con la **Batch API de Gemini** (~50 % menor costo).
 
 ```mermaid
 sequenceDiagram
+    actor Ingest as Ingesta (Operador / Proceso Batch)
     actor Editor as Operador / Panel Admin
-    participant API as Prodato API (FastAPI)
+    participant API as Prodato API / Worker
     participant Gemini as Gemini API (Decisions + Nano Banana 3 + Flash)
     participant GCSPriv as GCS Bucket Privado
     participant GCSPub as GCS Bucket Público
     participant DB as PostgreSQL
 
-    Note over Editor,Gemini: Paso 1 — Selección, generación de estudio, extracción de etiqueta y vista previa
-    Editor->>API: Sube 1 a 4 fotos del producto (multipart/form-data)
+    Note over Ingest,DB: Paso 1 — Ingesta, staging y generación (product_image_drafts)
+    Ingest->>API: Sube 1 a 4 fotos del producto (multipart/form-data o job batch)
+    API->>API: Pillow en asyncio.to_thread (validación de bytes/MIME y normalización EXIF de fotos fuente)
+    API->>GCSPriv: Sube fotos fuente normalizadas a drafts/{draft_id}/sources/{index}.{ext}
+    API->>DB: Crea fila en product_image_drafts (status = pending -> processing)
     API->>Gemini: Paso A: Decisions API (gemini-decision-1: roles, calidad, presets, has_nutrition_table, has_ingredients)
     Gemini-->>API: Probabilidades calibradas (0 tokens de salida)
-    par Rama visual (Paso B + Paso C)
-        API->>Gemini: Paso B: Nano Banana 3 (front + top opcional, 2K, background="transparent", PNG)
-        Gemini-->>API: PNG RGBA con fondo transparente
-        API->>API: Paso C: Limpieza de ruido alfa (alpha <= 10) en Pillow
-    and Rama de etiqueta (Paso D, solo si extraction_indices no está vacío)
-        API->>Gemini: Paso D: Gemini Flash (fotos deduplicadas, JSON estructurado: nutrition_table e ingredients)
-        Gemini-->>API: JSON estructurado de tabla nutricional e ingredientes
+    alt Entrada insuficiente (needs_better_input)
+        API->>DB: Actualiza product_image_drafts (status = needs_better_input, decision_payload)
+    else Lista para procesar (ready / ready_with_fallback)
+        par Rama visual (Paso B + Paso C)
+            API->>Gemini: Paso B: Nano Banana 3 (front + top opcional, 2K, background="transparent", PNG)
+            Gemini-->>API: PNG RGBA con fondo transparente
+            API->>API: Paso C: Pillow en asyncio.to_thread (RGBA, limpieza alfa <= 10, trim y padding 2–4%)
+            API->>GCSPriv: Guarda maestro limpio en drafts/{draft_id}/generated.png
+        and Rama de etiqueta (Paso D, solo si extraction_indices no está vacío)
+            API->>Gemini: Paso D: Gemini Flash (fotos deduplicadas, JSON estructurado: nutrition_table e ingredients)
+            Gemini-->>API: JSON estructurado de tabla nutricional e ingredientes
+        end
+        API->>DB: Actualiza product_image_drafts (status = pending_review, generated_object_key, decision_payload, extracted_label, expires_at = +30d)
     end
-    API-->>Editor: Devuelve vista previa (fondo claro/oscuro) + borrador de etiqueta para aprobación
 
-    Note over Editor,DB: Paso 2 — Procesamiento y persistencia aprobada
-    Editor->>API: Confirma imagen definitiva y datos de etiqueta aprobados
-    API->>API: Pillow en asyncio.to_thread (validación, EXIF, limpieza alfa, trim, web.webp y thumb.webp)
-    API->>GCSPriv: Sube original.{ext} (maestro + fotos fuente de etiqueta si aplica)
+    Note over Editor,DB: Paso 2 — Revisión diferida y persistencia aprobada (minutos, horas o días después)
+    Editor->>API: Consulta bandeja de pendientes (status = pending_review)
+    API->>DB: Lee borradores en product_image_drafts
+    API-->>Editor: Devuelve metadatos, borrador editable de etiqueta y Signed URLs V4 temporales (GCS Privado)
+    Editor->>API: Aprueba borrador (con o sin ediciones en la etiqueta)
+    API->>GCSPriv: Descarga drafts/{draft_id}/generated.png (maestro ya limpio y recortado en el Paso C)
+    API->>API: Pillow en asyncio.to_thread (solo genera variantes web.webp y thumb.webp, sin repetir EXIF/alfa/trim)
+    API->>GCSPriv: Copia/mueve internamente maestro y fotos fuente a products/{product_id}/... (sin re-subir ni re-procesar bytes)
     API->>GCSPub: Sube web.webp y thumb.webp (Cache-Control: immutable)
-    API->>DB: Transacción: actualiza is_primary previo, inserta product_images y guarda nutrition_table/ingredients
+    API->>DB: Transacción: actualiza is_primary previo, inserta product_images, product_source_images y product_labels, marca draft como approved
     alt Falla el commit en PostgreSQL
-        API->>GCSPriv: Limpieza best-effort de original.{ext}
+        API->>GCSPriv: Limpieza best-effort de claves definitivas copiadas
         API->>GCSPub: Limpieza best-effort de web.webp y thumb.webp
         API-->>Editor: Error controlado sin dejar registros corruptos
     else Éxito
+        API->>GCSPriv: Limpieza best-effort de drafts/{draft_id}/ (respaldado por Lifecycle de 30 días)
         API-->>Editor: 201 Created con metadatos y URLs públicas (thumb y web)
     end
 ```
@@ -124,24 +148,26 @@ sequenceDiagram
   - `resolution="2K"` y relación `1:1` para archivar un maestro en el bucket privado por encima de los `1200×1200 px` de `web.webp` sin reescalar.
   - **Entradas filtradas con rol explícito:** enviar únicamente `front` (Imagen 1) y, si existe, `top` (Imagen 2) junto con el `camera_preset` cerrado (`front_subtle_elevation`, `front_minimal` o `keep_original_angle`) y las restricciones exactas de `net_content` y octógonos desde la ficha del SKU.
 
-### 2.2 Procesamiento en el backend con Pillow
+### 2.2 Procesamiento en el backend con Pillow (3 etapas sin trabajo duplicado)
 
 Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
-`asyncio.to_thread(...)` para no bloquear el *event loop* de FastAPI:
+`asyncio.to_thread(...)` para no bloquear el *event loop* de FastAPI. Las operaciones se
+separan en **tres etapas componibles** para no repetir trabajo entre el *staging* y la
+aprobación (en una subida directa sin IA se encadenan las tres en una sola ejecución):
 
-1. **Validación estricta de entrada:**
+1. **Normalización de entrada (una sola vez en la ingesta):**
    - Limitar el peso máximo de subida (ej. `10–15 MB`) y configurar `Image.MAX_IMAGE_PIXELS` para prevenir *decompression bombs*.
-   - Inspeccionar los bytes reales con Pillow en lugar de confiar en la extensión o el header `Content-Type`.
-   - Admitir `image/png`, `image/jpeg` y `image/webp`.
-2. **Normalización EXIF:**
-   - Aplicar `ImageOps.exif_transpose(img)` antes de medir dimensiones o generar variantes para evitar fotos rotadas desde celulares.
-3. **Limpieza de ruido alfa y detección real de transparencia (`has_transparency`):**
+   - Inspeccionar los bytes reales con Pillow en lugar de confiar en la extensión o el header `Content-Type`, admitiendo `image/png`, `image/jpeg` y `image/webp`.
+   - Aplicar `ImageOps.exif_transpose(img)` antes de medir dimensiones o guardar en `drafts/{draft_id}/sources/`, evitando fotos rotadas desde celulares en los modelos IA y eliminando la necesidad de re-procesarlas al aprobar.
+2. **Limpieza alfa y encuadre del maestro (Paso C, una sola vez sobre la salida de Nano Banana 3):**
    - No basta comprobar `img.mode == "RGBA"`. Tras convertir modos con alfa/paleta a `RGBA`, poner en `0` los píxeles residuales casi invisibles (`alpha <= 10`, `ALPHA_NOISE_THRESHOLD = 10`) que suelen dejar los modelos generativos en las esquinas, y verificar el canal alfa real (`alpha.getextrema()[0] < 255`).
-4. **Normalización del encuadre (*trim* en imágenes transparentes):**
    - Cuando `has_transparency = True`, recortar el exceso de margen transparente usando `alpha.getbbox()` sobre el canal alfa ya limpio y aplicar un padding uniforme pequeño (`2–4%`) para mantener proporciones homogéneas entre productos.
-5. **Generación de variantes WebP:**
-   - `web.webp`: máximo `1200×1200 px`, `quality=82`, preservando `RGBA` si tiene transparencia.
-   - `thumb.webp`: máximo `400×400 px`, `quality=80`, preservando `RGBA` si tiene transparencia.
+   - Guardar el resultado definitivo en `drafts/{draft_id}/generated.png`: así el operador revisa exactamente el encuadre y recorte que se publicará como `original.png`.
+3. **Generación de variantes WebP (Paso 2 al aprobar, solo para borradores aprobados):**
+   - Partiendo del maestro ya limpio (`drafts/{draft_id}/generated.png`), sin repetir validación de subida, EXIF, limpieza alfa ni *trim*, generar únicamente las dos variantes públicas:
+     - `web.webp`: máximo `1200×1200 px`, `quality=82`, preservando `RGBA` si tiene transparencia.
+     - `thumb.webp`: máximo `400×400 px`, `quality=80`, preservando `RGBA` si tiene transparencia.
+   - Retrasar la generación WebP hasta la aprobación evita desperdiciar CPU y almacenamiento temporal en borradores rechazados o expirados, manteniendo el botón de aprobación en ~150–300 ms de procesamiento local.
 
 ---
 
@@ -153,7 +179,7 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
 | **Reemplazo de imagen principal (`is_primary = True`)** | Violación del índice único parcial `uq_product_images_primary_per_product`. | Dentro de la misma transacción: desmarcar la principal actual (`SET is_primary = FALSE`) antes de insertar o promover la nueva. |
 | **Eliminación de imagen o producto (`ON DELETE CASCADE`)** | PostgreSQL elimina las filas pero GCS conserva los archivos. | Recolectar primero todas las claves afectadas (`original_object_key`, `webp_object_key`, `thumb_object_key`) y borrarlas en ambos buckets tras el `commit`. |
 | **Signed URLs V4 en Cloud Run** | Las credenciales ADC del servidor de metadatos no tienen clave privada local para firmar. | Firmar con la **IAM Credentials API** (`service_account_email` + `access_token`) otorgando `roles/iam.serviceAccountTokenCreator` a la Service Account de Cloud Run sobre sí misma. |
-| **Imagen rechazada en el Paso 1 (Nano Banana 3)** | Contaminar el catálogo o acumular archivos temporales. | El Paso 1 no escribe en `product_images` ni en los prefijos definitivos; si se apoya en almacenamiento temporal, aplicar una *GCS Lifecycle Rule* de borrado automático a 24 h. |
+| **Borrador rechazado, fallido o abandonado en *staging*** | Contaminar el catálogo o acumular archivos temporales. | El Paso 1 nunca escribe en `product_images` ni en `products/`; todo vive bajo `drafts/{draft_id}/` en el bucket privado (`prodato-media-private-dev` / `prodato-media-private`). Los borradores se limpian explícitamente al aprobar/rechazar y una **GCS Lifecycle Rule de 30 días** sobre el prefijo `drafts/` garantiza el borrado automático de archivos expirados o abandonados. |
 | **Ruido alfa residual (`alpha` entre `1` y `10`)** | El *trim* con `alpha.getbbox()` conserva casi todo el lienzo vacío y pueden verse halos sobre fondos oscuros. | Normalizar a `0` todo píxel con `alpha <= 10` (`ALPHA_NOISE_THRESHOLD`) antes de calcular `getbbox()`. |
 
 ---
@@ -175,5 +201,6 @@ Todo el procesamiento con Pillow es *CPU-bound* y debe ejecutarse en
   - `APP_GEMINI_EXTRACTOR_MODEL` (default: `gemini-3.8-flash` con salida JSON estructurada para el Paso D: `nutrition_table` e `ingredients`)
 - **Implementación de dominio y persistencia:**
   - Entidad de dominio y generador de claves: [`app/domain/product_image.py`](../app/domain/product_image.py)
-  - Modelo ORM SQLAlchemy: [`app/models/product_image.py`](../app/models/product_image.py)
+  - Modelo ORM de imágenes publicadas: [`app/models/product_image.py`](../app/models/product_image.py)
+  - Modelo ORM de cola de revisión (*staging*): [`app/models/product_image_draft.py`](../app/models/product_image_draft.py)
   - Pipeline detallado de IA y presets de cámara: [`docs/product-image-pipeline.md`](product-image-pipeline.md)

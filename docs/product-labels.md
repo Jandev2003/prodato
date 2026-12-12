@@ -7,9 +7,11 @@ Este documento define la estructura tipada con **Pydantic** para la tabla
 `extraction_metadata`).
 
 Estos datos se capturan en el **Paso D** del pipeline descrito en
-[product-image-pipeline.md](product-image-pipeline.md) a partir de las fotos fuente
-archivadas en `product_source_images`, y pasan por aprobación humana antes de persistirse
-en PostgreSQL.
+[product-image-pipeline.md](product-image-pipeline.md), se almacenan temporalmente como
+borrador en `product_image_drafts.extracted_label` (con sus fotos fuente en el prefijo
+`drafts/{draft_id}/` del bucket privado de GCS, TTL de 30 días) y, tras la aprobación
+humana diferida, se persisten definitivamente en `product_labels` junto con las fotos
+fuente archivadas en `product_source_images`.
 
 ---
 

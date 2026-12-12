@@ -1,8 +1,13 @@
-"""Paso A del pipeline: clasificador multimodal (Gemini Flash -> JSON estructurado).
+"""Paso A del pipeline: selector multimodal con Google Decisions API (`gemini-decision-1`).
 
 Pendiente de implementación según `docs/product-image-pipeline.md`:
-- Clasificar roles de las fotos de entrada (`front`, `top`, `side`, `back`).
-- Elegir `camera_preset` y `fallback_preset` dentro de los 3 presets cerrados.
-- Extraer `extracted_constraints` (`net_content`, `warnings`, `packaging_guess`).
-- Evaluar `generation_readiness` y `recommended_additional_views`.
+- Evaluar las fotos de entrada en una sola llamada vía `google-genai` (`v1beta`)
+  con probabilidades calibradas y 0 tokens de salida.
+- Clasificar por foto `role` (`front`, `top`, `side`, `back`, `other`), `quality_score`
+  y las banderas independientes `has_nutrition_table` y `has_ingredients`.
+- Evaluar a nivel de lote `best_front`, `best_top`, `top_visible_in_front`,
+  `brand_on_top` y `packaging_guess`.
+- Derivar de forma determinista `generation_readiness`, `camera_preset`,
+  `fallback_preset`, `recommended_additional_views` y `extraction_indices`
+  (fotos deduplicadas para la extracción de etiqueta en el Paso D).
 """
