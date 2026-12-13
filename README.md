@@ -13,6 +13,8 @@ propuesto.
 - [Validación y normalización de códigos de barras](docs/barcode.md).
 - [Estandarización de nombres de productos](docs/product-naming.md).
 - [Arquitectura y procesamiento de imágenes](docs/product-images.md).
+- [Pipeline de generación de imágenes y captura de etiqueta con IA](docs/product-image-pipeline.md).
+- [Google Cloud Tasks y arquitectura API/Worker](docs/cloud-tasks.md).
 - [Diagrama entidad-relación de la base de datos (Draw.io)](docs/database-erd.drawio).
 
 ## Alcance inicial

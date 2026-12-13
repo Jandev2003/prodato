@@ -8,7 +8,9 @@ Google Gemini (`Nano Banana 3`)**.
 
 Para el detalle del pipeline de clasificación multimodal, extracción de etiqueta
 (`nutrition_table` e `ingredients`), presets de cámara y generación con IA, consulta
-[product-image-pipeline.md](product-image-pipeline.md).
+[product-image-pipeline.md](product-image-pipeline.md). Para el despacho asíncrono con
+**Google Cloud Tasks** y la separación en dos entrypoints de Uvicorn (`app.main:app` y
+`app.worker:app`), consulta [cloud-tasks.md](cloud-tasks.md).
 
 ---
 
@@ -204,3 +206,4 @@ aprobación (en una subida directa sin IA se encadenan las tres en una sola ejec
   - Modelo ORM de imágenes publicadas: [`app/models/product_image.py`](../app/models/product_image.py)
   - Modelo ORM de cola de revisión (*staging*): [`app/models/product_image_draft.py`](../app/models/product_image_draft.py)
   - Pipeline detallado de IA y presets de cámara: [`docs/product-image-pipeline.md`](product-image-pipeline.md)
+  - Despacho asíncrono y arquitectura API/Worker con dos entrypoints de Uvicorn: [`docs/cloud-tasks.md`](cloud-tasks.md)

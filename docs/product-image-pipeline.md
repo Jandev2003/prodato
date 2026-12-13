@@ -8,7 +8,9 @@ verificados, listos para **POS, inventarios y tiendas virtuales**.
 
 Para el almacenamiento en dos buckets de Google Cloud Storage (GCS), las variantes
 públicas en WebP (`web.webp` y `thumb.webp`) y la persistencia en PostgreSQL, consulta
-[product-images.md](product-images.md).
+[product-images.md](product-images.md). Para el despacho asíncrono con **Google Cloud
+Tasks** y el despliegue con dos entrypoints de Uvicorn (`app.main:app` y `app.worker:app`),
+consulta [cloud-tasks.md](cloud-tasks.md).
 
 ---
 
