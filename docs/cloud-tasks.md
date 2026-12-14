@@ -57,8 +57,9 @@ flowchart LR
      de las fotos) y responde **`202 Accepted`** de inmediato.
 2. **Endpoint worker (`POST /internal/tasks/process-image-draft`):**
    - **Idempotencia (entrega *at-least-once*):** actualiza atómicamente `pending` → `processing`
-     (`WHERE id = :id AND status IN ('pending', 'failed')`). Si el borrador ya se encuentra en
-     `pending_review`, `needs_better_input` o `approved`, responde `200 OK` y evita reprocesarlo.
+     (`WHERE id = :id AND (status IN ('pending', 'failed') OR (status = 'processing' AND updated_at < NOW() - INTERVAL '15 minutes'))`).
+     Si el borrador ya se encuentra en `pending_review`, `needs_better_input` o `approved` (o en
+     `processing` vigente), responde `200 OK` y evita reprocesarlo.
    - Ejecuta el **Paso A** (`gemini-decision-1`). Si el resultado es `needs_better_input`,
      actualiza PostgreSQL y responde `200 OK` para no reintentar.
    - Si el resultado es `ready` o `ready_with_fallback`, ejecuta en paralelo el **Paso B + Paso C**
@@ -124,22 +125,101 @@ flowchart LR
    --command=sh --args=-c,'exec uvicorn app.worker:app --host 0.0.0.0 --port ${PORT:-8000}'
    ```
 
-   En desarrollo local (una vez implementado `app/worker.py`), ambos servicios pueden levantarse en
-   paralelo en puertos distintos:
-
-   ```bash
-   uv run uvicorn app.main:app --reload --port 8000
-   uv run uvicorn app.worker:app --reload --port 8001
-   ```
+   En desarrollo local, los modos de ejecución (1 proceso o ambos entrypoints en paralelo) se
+   detallan en la [sección 5](#5-entorno-de-desarrollo-local-y-pruebas-imagedrafttaskdispatcher).
 2. **Encolar siempre después del `commit`:** crear la tarea antes de confirmar la transacción en
    PostgreSQL puede hacer que el worker reciba la petición antes de que el `draft_id` sea visible
    en base de datos.
-3. **Desacoplar el desarrollo local mediante una interfaz:** definir un `Protocol` (p. ej.
-   `ImageDraftTaskDispatcher`) con dos implementaciones:
-   - `prod`: cliente `google-cloud-tasks` apuntando a la cola configurada en
-     [`app/core/config.py`](../app/core/config.py) y a la URL privada de `prodato-worker`.
-   - `dev` / `test`: ejecutor local en segundo plano o síncrono para pruebas, sin depender de GCP
-     ni de emuladores locales.
+3. **Desacoplar el transporte mediante `ImageDraftTaskDispatcher`:** la lógica de ingesta depende
+   de un `Protocol` y recibe la implementación correspondiente vía `Depends` en
+   [`app/api/deps.py`](../app/api/deps.py) según [`app/core/config.py`](../app/core/config.py)
+   (ver [sección 5](#5-entorno-de-desarrollo-local-y-pruebas-imagedrafttaskdispatcher)).
 4. **Timeouts:** Cloud Tasks soporta un `dispatch_deadline` de hasta **30 minutos** en targets HTTP
    (10 minutos por defecto), margen suficiente para la generación 2K, post-procesamiento con Pillow
    y extracción de etiqueta.
+
+---
+
+## 5. Entorno de desarrollo local y pruebas (`ImageDraftTaskDispatcher`)
+
+En desarrollo local **no se utiliza Cloud Tasks de GCP** (no tiene emulador oficial mantenido y
+requeriría exponer `localhost` mediante un túnel). PostgreSQL (`compose.yaml`), GCS
+(`prodato-media-private-dev`) y Vertex AI (vía ADC local) siguen operando con normalidad;
+únicamente se sustituye el despachador de tareas.
+
+### 5.1 Contrato e inyección de dependencias
+
+Se define un `Protocol` mínimo para que los endpoints y servicios de ingesta nunca mezclen
+condicionales de entorno (`if env == "prod"`) con la lógica de negocio:
+
+```python
+from typing import Protocol
+from uuid import UUID
+
+
+class ImageDraftTaskDispatcher(Protocol):
+    """Contrato para encolar el procesamiento asíncrono de un borrador de imagen."""
+
+    async def enqueue(self, draft_id: UUID) -> None: ...
+```
+
+En [`app/api/deps.py`](../app/api/deps.py), una función *factory* selecciona la implementación
+según la configuración de [`app/core/config.py`](../app/core/config.py) (siguiendo el mismo patrón
+que `DbSessionDep` y `SettingsDep`):
+
+```python
+def get_image_draft_dispatcher(
+    settings: SettingsDep,
+) -> ImageDraftTaskDispatcher:
+    if settings.TASK_DISPATCHER == "cloud_tasks":
+        return CloudTasksImageDraftTaskDispatcher(settings)
+    if settings.TASK_DISPATCHER == "http":
+        return LocalHttpImageDraftTaskDispatcher(settings)
+    return LocalImageDraftTaskDispatcher()
+
+
+ImageDraftDispatcherDep = Annotated[
+    ImageDraftTaskDispatcher, Depends(get_image_draft_dispatcher)
+]
+```
+
+> Para iniciar sin sobre-ingeniería bastan las dos clases base (`LocalImageDraftTaskDispatcher` y
+> `CloudTasksImageDraftTaskDispatcher`), añadiendo `LocalHttpImageDraftTaskDispatcher` solo cuando
+> se quiera ejercitar el tráfico HTTP entre ambos entrypoints en local.
+
+### 5.2 Modos de ejecución por entorno
+
+| Entorno / Modo | Implementación | Cómo se ejecuta | Propósito |
+| :--- | :--- | :--- | :--- |
+| **`dev` (por defecto, 1 terminal)** | `LocalImageDraftTaskDispatcher` | `uv run uvicorn app.main:app --reload` | Lanza el caso de uso `process_image_draft(draft_id)` en segundo plano (`asyncio.create_task(...)`) dentro del mismo proceso. Cero fricción y depuración directa. |
+| **`dev` (2 entrypoints separados, opcional)** | `LocalHttpImageDraftTaskDispatcher` | API en `:8000` y Worker en `:8001` (`APP_TASK_DISPATCHER=http`, `APP_WORKER_BASE_URL=http://127.0.0.1:8001`) | Envía un `POST` con `httpx` a `http://127.0.0.1:8001/internal/tasks/process-image-draft` sin OIDC. Permite validar el contrato HTTP de `app.worker:app` o invocarlo desde Postman. |
+| **`test` (`pytest`)** | Doble en memoria vía `app.dependency_overrides` | `uv run pytest` | Registra los `draft_id` encolados sin invocar Gemini ni tareas en segundo plano, permitiendo verificar que el encolado ocurre después del `commit`. |
+| **`staging` / `prod` (Cloud Run)** | `CloudTasksImageDraftTaskDispatcher` | `prodato-api` y `prodato-worker` en Cloud Run (`APP_TASK_DISPATCHER=cloud_tasks`) | Crea la tarea real en Google Cloud Tasks con token OIDC hacia la URL privada de `prodato-worker`. Aquí se validan IAM, cuotas y reintentos reales (usando buckets `-dev` en staging). |
+
+Cuando se quieran levantar ambos entrypoints en paralelo en local (una vez implementado
+`app/worker.py`):
+
+```bash
+uv run uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.worker:app --reload --port 8001
+```
+
+### 5.3 Regla de sesión de base de datos en ejecución local
+
+`LocalImageDraftTaskDispatcher` **nunca debe reutilizar la `AsyncSession` de la petición HTTP**,
+porque FastAPI la cierra inmediatamente al devolver `202 Accepted`. El caso de uso
+`process_image_draft(draft_id)` ejecutado en segundo plano debe abrir su propia sesión desde la
+fábrica de sesiones (`async_session_factory()`), exactamente igual que el endpoint
+`POST /internal/tasks/process-image-draft` en `app.worker:app`. Así se comparte el 100 % de la
+lógica entre local y producción.
+
+---
+
+## 6. Casos borde y operación
+
+| Caso borde | Riesgo | Estrategia |
+| :--- | :--- | :--- |
+| **Mantener la sesión/transacción de PostgreSQL abierta durante Gemini + Pillow** | Agotar el pool de conexiones y sufrir desconexiones por *idle in transaction* durante los 15–45+ s de generación (especialmente crítico en Neon). | Dividir en **dos transacciones cortas**: (1) marcar `processing` y leer claves de GCS, liberar la conexión; (2) ejecutar Pasos A–D y subir a GCS sin conexión abierta a BD; (3) abrir una nueva sesión corta para guardar `pending_review`, `needs_better_input` o `failed`. |
+| **Caída del worker en `processing` (OOM con Pillow o timeout)** | Cloud Tasks reintenta la tarea minutos después, pero un `UPDATE` limitado a `('pending', 'failed')` ignoraría el borrador y lo dejaría atascado indefinidamente. | Permitir en el `UPDATE` atómico retomar registros en `processing` vencidos (`status = 'processing' AND updated_at < NOW() - INTERVAL '15 minutes'`, alineado al timeout del worker). |
+| **Fallo al encolar en Cloud Tasks justo después del `commit`** | El borrador queda persistido en `status = 'pending'` sin ninguna tarea asociada en la cola. | Capturar la excepción tras el `commit`, marcar el borrador como `status = 'failed'` registrando `error_message` (para poder reintentarlo desde el panel) o responder error controlado al llamador. |
+| **Tareas huérfanas o errores silenciosos en `LocalImageDraftTaskDispatcher`** | En `dev`, `asyncio.create_task(...)` sin referencia fuerte puede ser recolectado antes de finalizar y ocultar *tracebacks* en segundo plano. | Mantener las tareas activas en un `set` con `task.add_done_callback(tasks.discard)` y envolver la ejecución en `try/except` con logging estructurado y actualización a `failed` en BD. |
