@@ -3,6 +3,7 @@ import logging
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.database import build_connect_args, get_engine
@@ -142,3 +143,59 @@ def test_gemini_model_settings_defaults_and_app_prefix_override(
     assert configured_settings.GEMINI_CLASSIFIER_MODEL == "gemini-decision-custom"
     assert configured_settings.GEMINI_IMAGE_MODEL == "gemini-nano-banana-custom"
     assert configured_settings.GEMINI_EXTRACTOR_MODEL == "gemini-flash-custom"
+
+
+def test_task_dispatcher_settings_defaults_and_modes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in (
+        "APP_TASK_DISPATCHER",
+        "APP_WORKER_BASE_URL",
+        "APP_CLOUD_TASKS_LOCATION",
+        "APP_CLOUD_TASKS_QUEUE",
+        "APP_CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL",
+        "APP_CLOUD_TASKS_DISPATCH_DEADLINE_SECONDS",
+        "GOOGLE_CLOUD_PROJECT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    default_settings = _make_settings()
+    assert default_settings.TASK_DISPATCHER == "local"
+    assert default_settings.WORKER_BASE_URL is None
+    assert default_settings.CLOUD_TASKS_LOCATION is None
+    assert default_settings.CLOUD_TASKS_QUEUE is None
+    assert default_settings.CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL is None
+    assert default_settings.CLOUD_TASKS_DISPATCH_DEADLINE_SECONDS == 900
+
+    monkeypatch.setenv("APP_TASK_DISPATCHER", "http")
+    with pytest.raises(ValidationError, match="APP_WORKER_BASE_URL"):
+        _make_settings()
+
+    monkeypatch.setenv("APP_WORKER_BASE_URL", "http://127.0.0.1:8001")
+    http_settings = _make_settings()
+    assert http_settings.TASK_DISPATCHER == "http"
+    assert http_settings.WORKER_BASE_URL == "http://127.0.0.1:8001"
+
+    monkeypatch.setenv("APP_TASK_DISPATCHER", "cloud_tasks")
+    with pytest.raises(ValidationError, match="APP_CLOUD_TASKS_QUEUE"):
+        _make_settings()
+
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "prodato-prod")
+    monkeypatch.setenv("APP_CLOUD_TASKS_LOCATION", "us-central1")
+    monkeypatch.setenv("APP_CLOUD_TASKS_QUEUE", "image-draft-processing")
+    monkeypatch.setenv(
+        "APP_CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL",
+        "prodato-tasks@prodato-prod.iam.gserviceaccount.com",
+    )
+    monkeypatch.setenv("APP_CLOUD_TASKS_DISPATCH_DEADLINE_SECONDS", "1200")
+    monkeypatch.setenv("APP_WORKER_BASE_URL", "https://prodato-worker.run.app")
+
+    cloud_tasks_settings = _make_settings()
+    assert cloud_tasks_settings.TASK_DISPATCHER == "cloud_tasks"
+    assert cloud_tasks_settings.CLOUD_TASKS_LOCATION == "us-central1"
+    assert cloud_tasks_settings.CLOUD_TASKS_QUEUE == "image-draft-processing"
+    assert (
+        cloud_tasks_settings.CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL
+        == "prodato-tasks@prodato-prod.iam.gserviceaccount.com"
+    )
+    assert cloud_tasks_settings.CLOUD_TASKS_DISPATCH_DEADLINE_SECONDS == 1200
