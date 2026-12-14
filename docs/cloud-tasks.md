@@ -213,6 +213,18 @@ fábrica de sesiones (`async_session_factory()`), exactamente igual que el endpo
 `POST /internal/tasks/process-image-draft` en `app.worker:app`. Así se comparte el 100 % de la
 lógica entre local y producción.
 
+### 5.4 Variables de entorno en `app/core/config.py`
+
+| Variable | Por defecto | Cuándo es obligatoria | Propósito |
+| :--- | :--- | :--- | :--- |
+| `APP_TASK_DISPATCHER` | `local` | Opcional (`local`, `http`, `cloud_tasks`) | Selecciona la implementación de `ImageDraftTaskDispatcher`. |
+| `APP_WORKER_BASE_URL` | `None` | `http` y `cloud_tasks` | URL base de `prodato-worker` (ej. `http://127.0.0.1:8001` en local o la URL privada de Cloud Run). |
+| `GOOGLE_CLOUD_PROJECT` | `None` | `cloud_tasks` (compartida con Vertex AI) | ID del proyecto GCP donde vive la cola. |
+| `APP_CLOUD_TASKS_LOCATION` | `None` | `cloud_tasks` | Región de la cola (ej. `us-central1`, distinta de `GOOGLE_CLOUD_LOCATION=global` usada por Vertex AI). |
+| `APP_CLOUD_TASKS_QUEUE` | `None` | `cloud_tasks` | Nombre de la cola de Cloud Tasks (ej. `image-draft-processing`). |
+| `APP_CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL` | `None` | `cloud_tasks` | Service Account con `roles/run.invoker` usada para firmar el token OIDC hacia `prodato-worker`. |
+| `APP_CLOUD_TASKS_DISPATCH_DEADLINE_SECONDS` | `900` | Opcional (`15`–`1800` s) | `dispatch_deadline` HTTP de Cloud Tasks (por defecto 15 min, alineado al timeout del worker). |
+
 ---
 
 ## 6. Casos borde y operación

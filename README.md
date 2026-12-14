@@ -167,7 +167,7 @@ APP_DATABASE_URL=postgresql+asyncpg://prodato:prodato@127.0.0.1:5432/prodato_dev
 ```
 
 La aplicación carga `.env.dev` por defecto. Las variables de configuración propias utilizan el prefijo `APP_`.
-Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG`, `APP_ALLOWED_ORIGINS`, los buckets de GCS (`APP_GCS_*`), los modelos de Gemini (`APP_GEMINI_*`) y las variables estándar de Google GenAI sin prefijo para Vertex AI con ADC (`GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) en ese archivo según tu entorno.
+Puedes ajustar `APP_DATABASE_URL`, `APP_DEBUG`, `APP_ALLOWED_ORIGINS`, los buckets de GCS (`APP_GCS_*`), los modelos de Gemini (`APP_GEMINI_*`), el despachador de tareas (`APP_TASK_DISPATCHER`, `APP_WORKER_BASE_URL`, `APP_CLOUD_TASKS_*`) y las variables estándar de Google GenAI sin prefijo para Vertex AI con ADC (`GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) en ese archivo según tu entorno.
 
 ### 3. Iniciar PostgreSQL
 
