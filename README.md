@@ -12,8 +12,10 @@ propuesto.
 
 - [Validación y normalización de códigos de barras](docs/barcode.md).
 - [Estandarización de nombres de productos](docs/product-naming.md).
+- [API de administración, autenticación Firebase Auth y contratos (`/v1/admin`)](docs/admin-api.md).
 - [Arquitectura y procesamiento de imágenes](docs/product-images.md).
 - [Pipeline de generación de imágenes y captura de etiqueta con IA](docs/product-image-pipeline.md).
+- [Esquemas y contrato de datos de etiquetas (`product_labels`)](docs/product-labels.md).
 - [Google Cloud Tasks y arquitectura API/Worker](docs/cloud-tasks.md).
 - [Diagrama entidad-relación de la base de datos (Draw.io)](docs/database-erd.drawio).
 
@@ -119,7 +121,7 @@ Los códigos y la imagen del ejemplo no representan una ficha real del catálogo
 - Si no hay imágenes, `images` es `[]`. Cada elemento devuelve `id`, `is_primary`, `alt_text`, `has_transparency` y las variantes públicas en WebP (`thumb` y `web`) con `url`, `width` y `height`. Cuando existe una imagen principal (`is_primary: true`), aparece en primer lugar. El archivo maestro de alta calidad se mantiene en un bucket privado de GCS (ver [arquitectura de imágenes](docs/product-images.md)).
 - `net_content.unit` utiliza valores como `ml`, `l`, `g`, `kg` o `unit`.
 - `packaging` utiliza valores como `pet_bottle`, `glass_bottle`, `can` o `bag`.
-- `status` indica el estado de verificación de la ficha (por ejemplo, `verified`).
+- `status` indica el estado de verificación de la ficha. El endpoint público solo devuelve fichas con `status: "verified"` (las fichas en `draft` o `archived` responden `404`).
 - Las fechas se devuelven en ISO 8601 con zona horaria UTC.
 
 ### Respuestas previstas

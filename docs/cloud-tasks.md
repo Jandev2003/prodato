@@ -48,7 +48,7 @@ flowchart LR
 
 ### Paso a paso
 
-1. **Endpoint de ingesta (`POST /v1/products/{product_id}/image-drafts`):**
+1. **Endpoint de ingesta (`POST /v1/admin/products/{product_id}/image-drafts`):**
    - Valida bytes/MIME y normaliza EXIF con Pillow en `asyncio.to_thread(...)`.
    - Sube las fotos fuente a `drafts/{draft_id}/sources/{index}.{ext}` en el bucket privado de GCS.
    - Crea la fila en `product_image_drafts` con `status = 'pending'` y ejecuta **`commit`** en
