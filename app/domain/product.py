@@ -9,8 +9,18 @@ from app.domain.barcode import Barcode
 MAX_NAME_LENGTH = 255
 MAX_SHORT_NAME_LENGTH = 40
 MAX_PACKAGING_LENGTH = 30
+MAX_STATUS_LENGTH = 20
+MAX_USER_UID_LENGTH = 128
 MAX_ALIAS_LENGTH = 100
 COUNTRY_CODE_LENGTH = 2
+
+
+class ProductStatus(StrEnum):
+    """Estados del ciclo de vida de una ficha de producto en el catálogo."""
+
+    DRAFT = "draft"
+    VERIFIED = "verified"
+    ARCHIVED = "archived"
 
 
 class NetContentUnit(StrEnum):
@@ -104,13 +114,17 @@ class Product:
     net_content_value: Decimal | None = None
     net_content_unit: NetContentUnit | None = None
     packaging: PackagingType | None = None
+    status: ProductStatus = ProductStatus.DRAFT
     created_at: datetime = field(default_factory=_now)
     updated_at: datetime = field(default_factory=_now)
+    updated_by: str | None = None
 
     def __post_init__(self) -> None:
         self.name = self.name.strip()
         if self.short_name is not None:
             self.short_name = self.short_name.strip()
+        if self.updated_by is not None:
+            self.updated_by = self.updated_by.strip()
         if self.packaging is not None and not isinstance(self.packaging, PackagingType):
             normalized_packaging = self.packaging.strip().lower()
             try:
@@ -119,6 +133,12 @@ class Product:
                 raise InvalidProductError(
                     f"packaging inválido: {self.packaging!r}"
                 ) from exc
+        if not isinstance(self.status, ProductStatus):
+            normalized_status = self.status.strip().lower()
+            try:
+                self.status = ProductStatus(normalized_status)
+            except ValueError as exc:
+                raise InvalidProductError(f"status inválido: {self.status!r}") from exc
         self._validate()
 
     def _validate(self) -> None:
@@ -135,6 +155,12 @@ class Product:
         if self.packaging is not None and len(self.packaging) > MAX_PACKAGING_LENGTH:
             raise InvalidProductError(
                 f"packaging: máx. {MAX_PACKAGING_LENGTH} caracteres"
+            )
+        if self.updated_by is not None and (
+            not self.updated_by or len(self.updated_by) > MAX_USER_UID_LENGTH
+        ):
+            raise InvalidProductError(
+                f"updated_by: no puede estar vacío, máx. {MAX_USER_UID_LENGTH} caracteres"
             )
         if (self.net_content_value is None) != (self.net_content_unit is None):
             raise InvalidProductError(

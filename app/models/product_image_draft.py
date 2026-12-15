@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.domain.product import MAX_USER_UID_LENGTH
 from app.domain.product_image import CameraPreset, DraftStatus
 from app.models.base import Base
 
@@ -84,6 +85,10 @@ class ProductImageDraft(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    reviewed_by: Mapped[str | None] = mapped_column(
+        String(MAX_USER_UID_LENGTH),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -130,6 +135,10 @@ class ProductImageDraft(Base):
         CheckConstraint(
             "review_notes IS NULL OR btrim(review_notes) <> ''",
             name="review_notes_not_blank",
+        ),
+        CheckConstraint(
+            "reviewed_by IS NULL OR btrim(reviewed_by) <> ''",
+            name="reviewed_by_not_blank",
         ),
         Index(
             "ix_product_image_drafts_status_created_at",

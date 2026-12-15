@@ -11,7 +11,9 @@ from app.domain.product import (
     Product,
     ProductAlias,
     ProductBarcode,
+    ProductStatus,
 )
+from app.models import Base
 
 
 def test_barcode_normalizes_ean13_to_gtin14() -> None:
@@ -87,3 +89,49 @@ def test_product_alias_normalizes_country_code() -> None:
 
     assert alias.alias == "Inca Kola Personal"
     assert alias.country_code == "PE"
+
+
+def test_product_defaults_to_draft_and_validates_status_and_updated_by() -> None:
+    product = Product(
+        name="Leche Evaporada Gloria Entera 390 g",
+        status=" verified ",  # type: ignore[arg-type]
+        updated_by="  firebase_uid_123 ",
+    )
+
+    assert product.status is ProductStatus.VERIFIED
+    assert product.updated_by == "firebase_uid_123"
+
+    with pytest.raises(InvalidProductError):
+        Product(
+            name="Leche Evaporada Gloria Entera 390 g",
+            status="published",  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(InvalidProductError):
+        Product(
+            name="Leche Evaporada Gloria Entera 390 g",
+            updated_by="   ",
+        )
+
+
+def test_metadata_registers_all_erd_tables() -> None:
+    expected_tables = {
+        "brands",
+        "categories",
+        "products",
+        "product_barcodes",
+        "product_aliases",
+        "product_images",
+        "product_image_drafts",
+        "product_source_images",
+        "product_labels",
+        "regulatory_warnings",
+        "product_country_compliance",
+        "product_warnings",
+        "product_submissions",
+    }
+
+    assert set(Base.metadata.tables) == expected_tables
+    assert "status" in Base.metadata.tables["products"].c
+    assert "updated_by" in Base.metadata.tables["products"].c
+    assert "reviewed_by" in Base.metadata.tables["product_image_drafts"].c

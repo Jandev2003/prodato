@@ -31,6 +31,16 @@ class DraftStatus(StrEnum):
     EXPIRED = "expired"
 
 
+class SourceImageRole(StrEnum):
+    """Rol visual de una foto fuente archivada durante la ingesta del producto."""
+
+    FRONT = "front"
+    TOP = "top"
+    SIDE = "side"
+    BACK = "back"
+    OTHER = "other"
+
+
 class InvalidProductImageError(ValueError):
     pass
 
